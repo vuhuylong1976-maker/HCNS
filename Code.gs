@@ -207,6 +207,9 @@ function env_(db) {
       },
       ocr: function (id) { return ocrDrive_(id); },
       ocrAnh: function (b64, mime) { return ocrAnh_(b64, mime); },
+      shaB64: function (b64) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.base64Decode(b64)).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join(''); },   // v3.99: SHA-256 của BYTES tệp
+      pdfTuDocx: function (b64, ten) { return pdfTuDocx_(b64, ten); },          // v3.99: Word → PDF (Google Drive) cho hồ sơ ký
+      pdfDemChuKy: function (b64) { try { var t = Utilities.newBlob(Utilities.base64Decode(b64)).getDataAsString('ISO-8859-1'); return (t.match(/\/ByteRange\s*\[/g) || []).length; } catch (e) { return -1; } },
       ocrNhieu: function (ds) { return ocrNhieu_(ds); },   // v3.89: OCR nhiều tệp SONG SONG (UrlFetchApp.fetchAll)   // v3.79: OCR Google Drive cho ảnh gửi kèm (không cần lưu ảnh trước)        // v3.37: đọc chữ ảnh / PDF bằng Google Drive (cần bật dịch vụ nâng cao "Drive API")
       thumb: function (id) {                                // v3.32: ảnh cũ chưa có ảnh thu nhỏ riêng → dùng ảnh thu nhỏ của Drive (ảnh lớn)
         var c = fcLay_(id + '#t'); if (c) return { data: c, mime: 'image/png' };
@@ -778,6 +781,24 @@ function ocrAnh_(b64, mime) {
     return x.getContentText('UTF-8');
   } finally { try { UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id, { method: 'delete', headers: { Authorization: 'Bearer ' + tk }, muteHttpExceptions: true }); } catch (e) { } }
 }
+/* v3.99: Word (.docx) → PDF: tải lên Drive dạng Google Docs (tệp tạm), xuất PDF, xóa tệp tạm. Trả base64 PDF. */
+function pdfTuDocx_(b64, ten) {
+  var tk = ScriptApp.getOAuthToken(), bd = 'tapacopdf' + Date.now();
+  var dau = Utilities.newBlob('--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'
+    + JSON.stringify({ name: 'PDF_tam_' + Date.now(), mimeType: 'application/vnd.google-apps.document' })
+    + '\r\n--' + bd + '\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n').getBytes();
+  var cuoi = Utilities.newBlob('\r\n--' + bd + '--').getBytes();
+  var r = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+    method: 'post', contentType: 'multipart/related; boundary=' + bd, payload: dau.concat(Utilities.base64Decode(b64), cuoi),
+    headers: { Authorization: 'Bearer ' + tk }, muteHttpExceptions: true });
+  if (r.getResponseCode() >= 300) throw new Error('Drive: ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 160));
+  var id = JSON.parse(r.getContentText()).id;
+  try {
+    var x = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '/export?mimeType=application/pdf', { headers: { Authorization: 'Bearer ' + tk }, muteHttpExceptions: true });
+    if (x.getResponseCode() >= 300) throw new Error('Drive xuất PDF: ' + x.getResponseCode());
+    return Utilities.base64Encode(x.getBlob().getBytes());
+  } finally { try { UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id, { method: 'delete', headers: { Authorization: 'Bearer ' + tk }, muteHttpExceptions: true }); } catch (e) { } }
+}
 /* v3.89: OCR NHIỀU TỆP SONG SONG – tải tất cả lên Drive dạng Google Docs cùng lúc, xuất chữ cùng lúc, xóa bản tạm cùng lúc.
    ds: [{data (base64), mime}] → mảng chữ ('' nếu tệp đó lỗi). Nhanh hơn đọc lần lượt khi văn bản có nhiều trang / phụ lục. */
 function ocrNhieu_(ds) {
@@ -1018,7 +1039,7 @@ function pushSau_(ds) {
 var HRCORE = (function () {
   'use strict';
 
-  var VERSION = '3.97';
+  var VERSION = '4.05';
 
   /* Chức danh (vai trò) của tài khoản. Mỗi tài khoản (trừ Quản trị) gắn với 1 hồ sơ CBCNV và 1 bộ phận. */
   var ROLES = {
@@ -1141,7 +1162,7 @@ var HRCORE = (function () {
   var PQU_MUC = { toan: 'Toàn quyền', sua: 'Sửa', duyet: 'Phê duyệt', doc: 'Chỉ đọc', an: 'Ẩn' };
   var PQU_PH = [
     { id: 'hoso', ten: 'Hồ sơ CBCNV, phòng ban – công trình, quá trình công tác', v: ['dash', 'nv', 'bp', 'qt'], k: { doc: ['view_all', 'tailieu'], sua: ['edit_nv'], duyet: ['duyetThue'] },
-      a: { doc: ['tl.get', 'tl.thumuc', 'tl.ocrxem', 'dl.cu'], sua: ['nv.save', 'nv.delete', 'nv.import', 'nv.cccdai', 'nv.cccdluu', 'nv.thue', 'nv.hsthue', 'bp.save', 'bp.dieudong', 'qt.save', 'qt.delete', 'tl.upload', 'tl.update', 'tl.delete', 'tl.ocr', 'tl.ocrluu', 'hd.save', 'hd.huy', 'hd.tep', 'hdk.save', 'hdk.hoso', 'ctv.save', 'mauhd.luu', 'mauhd.xoa', 'hst.save', 'hst.delete'], duyet: ['hst.duyet', 'mauhd.duyet', 'nv.huuxm'] } },
+      a: { doc: ['tl.get', 'tl.thumuc', 'tl.ocrxem', 'dl.cu'], sua: ['nv.save', 'nv.maso', 'nv.delete', 'nv.import', 'nv.cccdai', 'nv.cccdluu', 'nv.thue', 'nv.hsthue', 'bp.save', 'bp.dieudong', 'qt.save', 'qt.delete', 'tl.upload', 'tl.update', 'tl.delete', 'tl.ocr', 'tl.ocrluu', 'hd.save', 'hd.huy', 'hd.tep', 'hdk.save', 'hdk.hoso', 'ctv.save', 'mauhd.luu', 'mauhd.xoa', 'hst.save', 'hst.delete'], duyet: ['hst.duyet', 'mauhd.duyet', 'nv.huuxm'] } },
     { id: 'luong', ten: 'Chấm công & Tính lương, Báo cáo lương', v: ['luong', 'bc'], k: { doc: ['view_all'], sua: ['payroll'], duyet: ['payroll_approve'] },
       a: { doc: ['bl.kiemtra'], sua: ['cc.save', 'bl.calc', 'bl.tamtinh', 'congthuc.capnhatot', 'congthuc.capnhatanca', 'ky.move'] } },
     { id: 'nangluong', ten: 'Lương & nâng bậc, mức hưởng', v: ['ll'], k: { doc: ['view_all'], sua: ['propose'], duyet: ['approve'] },
@@ -1155,9 +1176,9 @@ var HRCORE = (function () {
       a: { doc: ['cv.ds', 'cv.get', 'cv.tn'], sua: ['cv.save', 'cv.upload', 'cv.ocr', 'cv.ai', 'cv.tomtat', 'cv.tepxoa', 'cv.giao', 'cv.chuyen', 'cv.gui', 'cv.chot', 'cv.delete', 'cv.quyen', 'cv.baocao', 'cv.trinhcs'], duyet: ['cv.duyetct', 'cv.duyetcs'] } },
     { id: 'quy', ten: 'Quỹ tiền mặt – App Quỹ (thu / chi theo tài khoản App Quỹ)', v: ['quy'], k: {}, a: {} },
     { id: 'bantin', ten: 'Đăng Bảng tin', v: [], k: { sua: ['bantin'] }, a: { sua: ['bt.save', 'bt.delete', 'bt.pin', 'bt.upload'] } },
-    { id: 'kho', ten: 'Phiếu kho & Tổng hợp kho vật tư', v: ['khoth'], k: { doc: ['khoTH'] }, moi: ['sua'], a: { doc: ['kho.tonghop', 'ctg.ds', 'chat.khods', 'chat.khoxem', 'chat.khodx', 'chat.khodx.xem'], sua: ['chat.kho', 'chat.khosua', 'chat.khoxoa', 'chat.khohuy', 'chat.khoai', 'ctg.upload', 'chat.khodx.bo'] } },
+    { id: 'kho', ten: 'Phiếu kho & Tổng hợp kho vật tư', v: ['khoth'], k: { doc: ['khoTH'] }, moi: ['sua'], a: { doc: ['kho.tonghop', 'ctg.ds', 'chat.khods', 'chat.khoxem', 'chat.khodx', 'chat.khodx.xem', 'chat.khoanhloai'], sua: ['chat.kho', 'chat.khosua', 'chat.khoghinhan', 'chat.khoxoa', 'chat.khohuy', 'chat.khoai', 'ctg.upload', 'chat.khodx.bo'] } },
     { id: 'gps', ten: 'Chấm công GPS – quản lý', v: ['gpsql'], k: { doc: ['ccQuanLy'] }, a: { doc: ['gps.ds', 'gps.tonghop', 'gps.anh', 'cckt.ds', 'vitri.ds'], sua: ['gps.caidat', 'gps.xoakm', 'vitri.caidat', 'cckt.chay', 'cckt.nhac', 'cckt.ai', 'cckt.luuai'], duyet: ['gps.duyet', 'cckt.xuly', 'vitri.xacnhan'] } },
-    { id: 'danhgia', ten: 'Đánh giá CBCNV (AI)', v: ['dgt'], k: { doc: ['danhgia'] }, a: { doc: ['dgt.ds', 'dgt.xem', 'dgt.baocao'], sua: ['dgt.chay', 'dgt.ai', 'dgt.luuai', 'dgt.xoa'], duyet: ['dgt.chot'] } },
+    { id: 'danhgia', ten: 'Đánh giá CBCNV (AI)', v: ['dgt', 'dgnv'], k: { doc: ['danhgia'] }, a: { doc: ['dgt.ds', 'dgt.xem', 'dgt.baocao', 'dgnv.thang'], sua: ['dgt.chay', 'dgt.ai', 'dgt.luuai', 'dgt.xoa'], duyet: ['dgt.chot', 'dgnv.luu'] } },
     { id: 'nangluc', ten: 'Năng lực & phát triển CBCNV', v: ['nl'], k: { doc: ['nangLuc'] }, a: { doc: ['nl.ds', 'nl.xh.nv', 'nl.ky.ds'], sua: ['nl.ky.mo', 'nl.ky.chot', 'nl.cauhoi.nhap', 'nl.xh.luu', 'nl.cham', 'nl.nhom', 'nl.ai', 'nl.luuai', 'nl.dien', 'nl.nhac', 'nl.testxoa', 'nl.cauhoi'] } },
     { id: 'aibc', ten: 'Phân tích nhóm (AI)', v: ['aibc'], k: { doc: ['aiNhom'] }, a: { doc: ['ai.ds', 'ai.xem', 'ai.tep', 'ai.nhom'], sua: ['ai.phantich', 'ai.luutep', 'ai.nap', 'ai.cauhinh', 'ai.tepluu'] } },
     { id: 'botqd', ten: 'Quy định công ty (trợ lý)', v: ['botqd'], k: { sua: ['botqd'] }, a: { sua: ['bot.luu', 'bot.xoa', 'bot.ghi', 'qd.save'] } },
@@ -1444,7 +1465,7 @@ var HRCORE = (function () {
     NhanVien: ['maNV', 'hoTen', 'gioiTinh', 'ngaySinh', 'cccd', 'ngayCapCCCD', 'noiCapCCCD', 'dienThoai', 'email',
       'diaChi', 'queQuan', 'trinhDo', 'chuyenNganh', 'phongBan', 'chucVu', 'donVi', 'noiLamViec', 'ngayVao', 'loaiHD', 'soHD',
       'ngayKyHD', 'ngayHetHanHD', 'trangThai', 'ngayNghi', 'ngach', 'bac', 'ngayHuongBac', 'ngayPhepNam', 'luongChinh', 'luongBH', 'phuCap', 'anCa',
-      'thamGiaBH', 'doanVien', 'mst', 'soNPT', 'camKet08', 'nganHang', 'soTK', 'ghiChu', 'capNhat', 'loaiLuong', 'lyDoKhongBH', 'congTy', 'thueTT', 'hsThue', 'hoSoHuu', 'lichSuHD', 'soBHXH', 'soBHYT', 'nguoiNha'],
+      'thamGiaBH', 'doanVien', 'mst', 'soNPT', 'camKet08', 'nganHang', 'soTK', 'ghiChu', 'capNhat', 'loaiLuong', 'lyDoKhongBH', 'congTy', 'thueTT', 'hsThue', 'hoSoHuu', 'lichSuHD', 'soBHXH', 'soBHYT', 'nguoiNha', 'tinhTrangSo', 'noiKCB', 'hanBHYT', 'mstCCCD', 'ngayCapMST', 'coQuanThue'],
     QuaTrinh: ['id', 'maNV', 'loai', 'tuNgay', 'denNgay', 'phongBan', 'chucVu', 'donVi', 'soQD', 'nguoiKy',
       'noiDung', 'taoBoi', 'taoLuc'],
     LenLuong: ['id', 'maNV', 'loai', 'hieuLuc', 'ngachCu', 'bacCu', 'luongCu', 'luongBHCu', 'ngachMoi', 'bacMoi',
@@ -1490,6 +1511,7 @@ var HRCORE = (function () {
     NLKy: ['dot', 'moLuc', 'han', 'chotLuc', 'nhacHan', 'nguoiMo', 'soNguoi', 'ghiChu'],   // v3.91: kỳ test hằng tháng
     NLKyNguoi: ['id', 'dot', 'maNV', 'ketQua', 'xongLuc', 'ktId', 'soTien', 'luc'],   // v3.91: kết quả kỳ từng người (dung / tre / khong) + đề xuất KT   // v3.86: ngân hàng câu tư duy logic riêng của Công ty (chỉ trên máy chủ)
     NLXepHang: ['id', 'dot', 'boPhan', 'tieuChi', 'phuongPhap', 'thuTu', 'nguoi', 'username', 'luc'],   // v3.88: quản lý xếp hạng nhân viên bộ phận (luân phiên / so sánh cặp)
+    DanhGiaThang: ['id', 'maNV', 'ky', 'nhanXet', 'xepLoai', 'diemGoiY', 'chiSo', 'nguoi', 'luc', 'congBo', 'nvPhanHoi', 'phLuc'],   // v4.05: nhận xét, xếp loại theo tháng / năm
     DanhGiaCN: ['id', 'dotId', 'maNV', 'hoTen', 'boPhan', 'chucDanh', 'username', 'chiSo', 'diemCC', 'diemTT', 'diemTN', 'diemTong', 'xepLoaiHT', 'aiXepLoai', 'aiTongQuan', 'aiTichCuc', 'aiHanChe', 'aiThieuSot', 'aiDeXuat', 'aiLuc',
       'xepLoai', 'ketLuan', 'nguoiChot', 'chotLuc', 'congBo', 'nvPhanHoi', 'phLuc', 'capNhat'],
     KiemTraCong: ['id', 'ngayGhi', 'gioGhi', 'hoTen', 'maNV', 'viTriChamCong', 'viTriNgoaiPhamVi', 'khoangCach', 'gioDo', 'boPhan', 'username', 'diemCC', 'latCC', 'lngCC', 'banKinh', 'lat', 'lng', 'doChinhXac', 'vuotBanKinh', 'banDo', 'hoiThoai', 'baoCao', 'ghiChu'],
@@ -1497,6 +1519,7 @@ var HRCORE = (function () {
     ChungTuGoc: ['id', 'fileId', 'hoiThoai', 'loai', 'refId', 'soCT', 'ngay', 'ten', 'tenGoc', 'mime', 'kichThuoc', 'sha', 'nguoiTai', 'hoTenTai', 'taoLuc', 'thuMuc', 'trangThai', 'capNhat'],   // v3.76: sổ chứng từ gốc (ảnh chụp / tệp tải lên phiếu kho, báo cáo định kỳ – bản gốc không nén, lưu Drive)
     PhieuKho: ['id', 'hoiThoai', 'soPhieu', 'loai', 'ngay', 'kho', 'doiTac', 'hangMuc', 'nguoiGiaoNhan', 'soCT', 'dong', 'anh', 'ghiChu', 'nguoiLap', 'hoTenLap', 'taoLuc', 'msgId', 'trangThai', 'lyDoHuy', 'nguoiHuy', 'capNhat', 'tep', 'lichSu'],   // v3.73: tep = chứng từ PDF / Word / Excel kèm phiếu
     TepChat: ['fileId', 'hoiThoai', 'ten', 'mime', 'kichThuoc', 'nguoiTai', 'thoiGian', 'msgId', 'seq', 'w', 'h', 'thuMuc', 'thumbId', 'khoDX'],
+    KyHD: ['id', 'maNV', 'hdId', 'soHD', 'loaiHD', 'kieu', 'trangThai', 'fileId', 'tenFile', 'mime', 'sha', 'mauId', 'tenMau', 'ben', 'kiemTra', 'ghiChu', 'nhaCC', 'idNenTang', 'fileKy', 'tenFileKy', 'mimeKy', 'shaKy', 'thongTinKy', 'nguoiTao', 'taoLuc', 'capNhat', 'hoanTat', 'lichSu'],   // v3.99: ký hợp đồng điện tử
     KhoDeXuat: ['id', 'hoiThoai', 'msgId', 'fileIds', 'kq', 'trangThai', 'nguoiTao', 'taoLuc', 'phieuId', 'nguoiXuLy', 'xuLyLuc'],   // v3.97: đề xuất phiếu nhập kho từ ảnh / tệp trong nhóm
     PheDuyet: ['id', 'ky', 'tu', 'den', 'tuTen', 'denTen', 'hanhDong', 'nguoi', 'vaiTro', 'thoiGian', 'ghiChu'],
     BotQuyDinh: ['id', 'nhom', 'tieuDe', 'noiDung', 'lienKet', 'vanBan', 'hieuLuc', 'trangThai', 'nguoiSua', 'capNhat'],
@@ -2317,13 +2340,217 @@ var HRCORE = (function () {
       var ma = String(x.ma || '').trim().toUpperCase().replace(/[^A-Z0-9_]/g, '').slice(0, 12), ten = String(x.ten || '').trim().slice(0, 160);
       if (!ma || !ten || da[ma]) return; da[ma] = 1;
       out.push({ ma: ma, ten: ten, tenTat: String(x.tenTat || '').trim().slice(0, 60) || ten, mst: String(x.mst || '').trim().slice(0, 20), diaChi: String(x.diaChi || '').trim().slice(0, 250), trangThai: x.trangThai === 'Ngừng' ? 'Ngừng' : 'Hoạt động',
-        daiDien: String(x.daiDien || '').trim().slice(0, 100), chucVuDD: String(x.chucVuDD || '').trim().slice(0, 100), dienThoai: String(x.dienThoai || '').trim().slice(0, 40), soTK: String(x.soTK || '').trim().slice(0, 40), nganHang: String(x.nganHang || '').trim().slice(0, 120), uyQuyen: String(x.uyQuyen || '').trim().slice(0, 160), ngayUyQuyen: String(x.ngayUyQuyen || '').trim().slice(0, 80) });   // v3.67: thông tin bên A trên hợp đồng
+        daiDien: String(x.daiDien || '').trim().slice(0, 100), chucVuDD: String(x.chucVuDD || '').trim().slice(0, 100), dienThoai: String(x.dienThoai || '').trim().slice(0, 40), soTK: String(x.soTK || '').trim().slice(0, 40), nganHang: String(x.nganHang || '').trim().slice(0, 120), uyQuyen: String(x.uyQuyen || '').trim().slice(0, 160), ngayUyQuyen: String(x.ngayUyQuyen || '').trim().slice(0, 80),
+        email: String(x.email || '').trim().slice(0, 120), fax: String(x.fax || '').trim().slice(0, 40), website: String(x.website || '').trim().slice(0, 120), nganhNghe: String(x.nganhNghe || '').trim().slice(0, 200), kinhGui: String(x.kinhGui || '').trim().slice(0, 200), noiLap: String(x.noiLap || '').trim().slice(0, 60), kyHieu: String(x.kyHieu || '').trim().slice(0, 20) });   // v4.01: thông tin báo cáo lao động 01/PLI   // v3.67: thông tin bên A trên hợp đồng
     });
     if (!out.length) out = JSON.parse(JSON.stringify(DEFAULT_CFG.congTyTV));
     return out;
   }
   function dsCTV(cfg) { return (cfg && Array.isArray(cfg.congTyTV) && cfg.congTyTV.length) ? cfg.congTyTV : DEFAULT_CFG.congTyTV; }
   // mã công ty của CBCNV; hồ sơ cũ chưa khai báo → công ty đầu danh mục (TAPACO)
+  /* v3.99: KIỂM TRA PHÁP LÝ TRƯỚC KHI LẬP BẢN CHÍNH THỨC / KÝ – theo BLLĐ 2019 (Đ.13, 20, 21, 24–25, 61, 90, 145, 149) và lương tối thiểu vùng
+     trong Cài đặt. loi = chặn bản chính thức / ký; canhBao = TCHC xem lại. Chỉ là kiểm tra dữ liệu trong app, không thay thế rà soát của pháp chế. */
+  function hdKiemPhapLy(nv, h, cfg, ctMa) {
+    nv = nv || {}; h = h || {}; cfg = cfg || {};
+    var loi = [], cb = [], L = h.loaiHD || '', laLD = HD_DANSU.indexOf(L) < 0 && L !== 'Học nghề / tập nghề' && L !== 'Cộng tác viên (CTV)';
+    var ct = (cfg.congTyTV || []).filter(function (x) { return x.ma === (ctMa || congTyNV(nv, cfg)); })[0] || {};
+    var cK = cfgTheoKy(cfg, String(h.tuNgay || '').slice(0, 7) || '2026-01'), lttv = num(cK.luongToiThieuVung || cfg.luongToiThieuVung);
+    var thang = h.denNgay && h.tuNgay ? (new Date(h.denNgay) - new Date(h.tuNgay)) / (864e5 * 30.44) : 0, ngay = h.denNgay && h.tuNgay ? soNgayLich(h.tuNgay, h.denNgay) : 0;
+    if (!(ct.ten || cfg.congTy)) loi.push('Thiếu tên người sử dụng lao động (Cài đặt → Công ty thành viên) – Đ.21 khoản 1a.');
+    if (!(ct.diaChi || cfg.diaChiCongTy)) loi.push('Thiếu địa chỉ người sử dụng lao động – Đ.21 khoản 1a.');
+    if (!(ct.daiDien || cfg.daiDien)) loi.push('Thiếu người đại diện ký hợp đồng của Công ty – Đ.21 khoản 1a, Đ.18.');
+    if (!nv.hoTen) loi.push('Thiếu họ tên người lao động.');
+    if (!nv.ngaySinh) loi.push('Thiếu ngày sinh người lao động – Đ.21 khoản 1b.');
+    if (!nv.cccd) loi.push('Thiếu số CCCD / định danh người lao động – Đ.21 khoản 1b.');
+    if (!nv.diaChi) loi.push('Thiếu nơi cư trú người lao động – Đ.21 khoản 1b.');
+    if (!nv.gioiTinh) cb.push('Chưa có giới tính người lao động (Đ.21 khoản 1b).');
+    if (laLD && !nv.chucVu) loi.push('Thiếu công việc / chức danh – Đ.21 khoản 1c.');
+    if (laLD && !(nv.noiLamViec || nv.phongBan)) cb.push('Chưa có địa điểm làm việc – Đ.21 khoản 1c.');
+    if (!(num(h.luongHD) > 0)) loi.push('Thiếu mức lương / giá trị hợp đồng – Đ.21 khoản 1e.');
+    else if (laLD && h.hinhThuc !== 'khoan' && lttv > 0) {
+      var san = L === 'Thử việc' ? Math.ceil(lttv * 0.85) : lttv;
+      if (num(h.luongHD) < san) loi.push('Lương ' + num(h.luongHD).toLocaleString('vi-VN') + ' đ thấp hơn ' + (L === 'Thử việc' ? '85% ' : '') + 'lương tối thiểu vùng ' + lttv.toLocaleString('vi-VN') + ' đ (Cài đặt) – Đ.90, Đ.26; nếu làm không trọn thời gian, ghi rõ trong HĐ.');
+    }
+    if (laLD && hdCoBH(h) && num(h.luongBH) > 0 && lttv > 0 && num(h.luongBH) < lttv) cb.push('Lương đóng BH thấp hơn lương tối thiểu vùng – kiểm tra lại mức đóng.');
+    if (L === 'Xác định thời hạn' || L === 'HĐ dưới 3 tháng') {
+      if (thang > 36.05) loi.push('HĐ xác định thời hạn tối đa 36 tháng – Đ.20 khoản 1b.');
+      var truoc = hdTatCa(nv).filter(function (x) { return x.id !== h.id && x.trangThai !== 'Đã hủy' && (x.loaiHD === 'Xác định thời hạn' || x.loaiHD === 'HĐ dưới 3 tháng') && x.tuNgay < h.tuNgay; }).length;
+      if (truoc >= 2) { var mien = h.hinhThuc === 'khongbh' && h.lyDo === 'Đã nghỉ hưu'; (mien ? cb : loi).push('Đã có ' + truoc + ' HĐ xác định thời hạn trước đó: chỉ được ký thêm 1 lần, lần tiếp theo phải ký HĐ KHÔNG xác định thời hạn – Đ.20 khoản 2' + (mien ? ' (người hưởng lương hưu được ký nhiều lần – Đ.149).' : '.')); }
+    }
+    if (L === 'Thử việc') { if (ngay > 60 && ngay <= 180) cb.push('Thử việc ' + ngay + ' ngày: chỉ áp dụng ≤ 180 ngày cho người quản lý doanh nghiệp; ≤ 60 ngày (CĐ trở lên), ≤ 30 ngày (trung cấp, công nhân kỹ thuật), ≤ 6 ngày việc khác – Đ.25.'); if (thang && thang < 1) cb.push('Không áp dụng thử việc với HĐLĐ dưới 1 tháng – Đ.24 khoản 3.'); }
+    if (L === 'Học nghề / tập nghề' && ngay > 92) cb.push('Tập nghề tối đa 03 tháng – Đ.61 khoản 3 (học nghề dài hơn: ký hợp đồng đào tạo).');
+    if (nv.ngaySinh && h.tuNgay) { var tuoi = (new Date(h.tuNgay) - new Date(nv.ngaySinh)) / (864e5 * 365.25); if (tuoi < 15) loi.push('Người dưới 15 tuổi – chỉ làm công việc nhẹ theo danh mục, phải có người đại diện ký – Đ.145.'); else if (tuoi < 18) cb.push('Người chưa thành niên (15–18 tuổi): áp dụng quy định riêng Chương XI – Đ.143–146.'); }
+    if (!laLD && h.hinhThuc === 'bh') cb.push('Hợp đồng dân sự nhưng có trích BH bắt buộc: nếu có trả lương và sự quản lý, điều hành thì là HĐLĐ – Đ.13 khoản 1.');
+    if (L === 'Cộng tác viên (CTV)') cb.push('CTV: nếu có trả lương và chịu quản lý, điều hành, giám sát thì phải ký HĐLĐ – Đ.13 khoản 1.');
+    return { loi: loi, canhBao: cb, laHDLD: laLD };
+  }
+  /* ===== v4.01: BÁO CÁO TÌNH HÌNH SỬ DỤNG LAO ĐỘNG – Mẫu số 01/PLI (Phụ lục I NĐ 145/2020/NĐ-CP), lập theo từng công ty thành viên.
+     Định kỳ 6 tháng (trước 05/6) và hằng năm (trước 05/12) gửi Sở (nay Sở Nội vụ) qua Cổng DVC; thông báo cơ quan BHXH.
+     Tự điền từ hồ sơ + lịch sử HĐ; người lập lọc / bỏ người, sửa vị trí việc làm, ngành nặng nhọc, ghi chú trước khi in. */
+  var BCLD_VT = { ql: 'Nhà quản lý', cao: 'Chuyên môn kỹ thuật bậc cao', trung: 'Chuyên môn kỹ thuật bậc trung', khac: 'Khác' };
+  function bcldViTri(nv) {
+    var cv = String(nv.chucVu || ''), td = String(nv.trinhDo || '') + ' ' + String(nv.chuyenNganh || '');
+    if (/giám đốc|chủ tịch|hđqt|trưởng|phó phòng|phó ban|chỉ huy|quản lý|quản đốc/i.test(cv)) return 'ql';
+    if (/đại học|thạc sĩ|tiến sĩ|kỹ sư|cử nhân|kiến trúc sư|\bđh\b/i.test(td) || /kỹ sư|kiến trúc sư/i.test(cv)) return 'cao';
+    if (/cao đẳng|trung cấp|sơ cấp|công nhân kỹ thuật|nghề/i.test(td) || /công nhân|kỹ thuật|thợ|lái|vận hành|thủ kho|giám sát|cán bộ kỹ thuật/i.test(cv)) return 'trung';
+    return 'khac';
+  }
+  function bcldLoaiHD(L, tu, den) {                  // → kxd | xd | khac (dưới 1 tháng, thử việc) | '' (không phải HĐLĐ)
+    if (!L) return '';
+    if (HD_DANSU.indexOf(L) >= 0 || L === 'Cộng tác viên (CTV)' || L === 'Học nghề / tập nghề') return '';
+    if (L === 'Không xác định thời hạn') return 'kxd';
+    if (L === 'Thử việc') return 'khac';
+    if (parseD(tu) && parseD(den) && soNgayLich(tu, den) < 30) return 'khac';
+    return 'xd';
+  }
+  function bcldTao(dsNV, cfg, o) {
+    cfg = cfg || {}; o = o || {};
+    var ct = o.ct || dsCTV(cfg)[0].ma, tu = o.tu, den = o.den, chot = o.chot && o.chot < den ? o.chot : den;
+    var pcDM = cfg.phuCap || [], dongBHpc = {}; pcDM.forEach(function (p) { dongBHpc[p.ma] = !!p.dongBH; });
+    var rows = [], boQua = [];
+    (dsNV || []).forEach(function (nv) {
+      if (congTyNV(nv, cfg) !== ct) return;
+      var bo = function (ly) { boQua.push({ maNV: nv.maNV, hoTen: nv.hoTen, lyDo: ly }); };
+      var vao = nv.ngayVao || '', nghi = nv.trangThai === 'Đã nghỉ việc' || (nv.ngayNghi && nv.ngayNghi <= chot) ? (nv.ngayNghi || '') : '';
+      if (vao && vao > chot) return bo('Vào làm sau ngày chốt ' + dfmtVN(chot));
+      if (nv.trangThai === 'Đã nghỉ việc' && !nghi) return bo('Đã nghỉ việc (không có ngày nghỉ)');
+      if (nghi && nghi < tu) return;                                    // nghỉ trước kỳ: không thuộc kỳ báo cáo
+      if (nghi && o.nghi === false) return bo('Nghỉ việc trong kỳ (' + dfmtVN(nghi) + ') – đã bỏ theo lựa chọn');
+      var ngayXet = nghi && nghi < chot ? addDays(nghi, -1) : chot;
+      var ds = hdDs(nv), h = null; ds.forEach(function (x) { if (x.tuNgay <= ngayXet) h = x; });
+      var L = h ? h.loaiHD : (nv.loaiHD || ''), hTu = h ? h.tuNgay : (nv.ngayKyHD || ''), hDen = h ? (h.denNgay || '') : (nv.ngayHetHanHD || '');
+      var loai = bcldLoaiHD(L, hTu, hDen);
+      if (L && !loai) return bo(L + ' – không phải hợp đồng lao động');
+      if (loai === 'khac' && L === 'Thử việc' && o.thuViec === false) return bo('Đang thử việc – đã bỏ theo lựa chọn');
+      var coBH = h ? hdCoBH(h) : (nv.thamGiaBH !== 'Không' && loaiLuongNV(nv) === 'bh' && HD_KHONG_BH.indexOf(L) < 0);
+      if (o.bh && !coBH) return bo('Không đóng BHXH tại Công ty' + (h && h.lyDo ? ' (' + h.lyDo + ')' : nv.lyDoKhongBH ? ' (' + nv.lyDoKhongBH + ')' : ''));
+      var bhDs = ds.filter(hdCoBH), bhTu = bhDs.length ? bhDs[0].tuNgay : (coBH ? (vao || hTu) : ''), bhDen = '';
+      if (bhTu && nghi) bhDen = nghi;
+      else if (bhTu && !coBH) { var cuoi = bhDs[bhDs.length - 1], sau = ds.filter(function (x) { return x.tuNgay > cuoi.tuNgay; })[0]; bhDen = sau ? sau.tuNgay : (cuoi.denNgay ? addDays(cuoi.denNgay, 1) : ''); }
+      var luong = h ? (hdCoBH(h) && num(h.luongBH) > 0 ? num(h.luongBH) : num(h.luongHD)) : (num(nv.luongBH) || num(nv.luongChinh));
+      var pc = parseJSON(nv.phuCap, {}); if (!pc || typeof pc !== 'object') pc = {};
+      var P = { cv: 0, tnvk: 0, tnn: 0, pcl: 0, bs: 0 };
+      Object.keys(pc).forEach(function (k) { var v = num(pc[k]); if (!v) return; if (k === 'chucvu') P.cv += v; else if (/^thamnienvk|vuotkhung/.test(k)) P.tnvk += v; else if (/^thamnien/.test(k)) P.tnn += v; else if (dongBHpc[k]) P.pcl += v; else P.bs += v; });
+      var gc = [];
+      if (vao && vao >= tu && vao <= den) gc.push('Tăng mới trong kỳ');
+      if (nghi) gc.push('Nghỉ việc từ ' + dfmtVN(nghi));
+      if (!coBH && !nghi) gc.push('Không đóng BHXH tại đơn vị' + (h && h.lyDo ? ' – ' + h.lyDo : nv.lyDoKhongBH ? ' – ' + nv.lyDoKhongBH : ''));
+      if (L === 'Thử việc') gc.push('Thử việc');
+      var thieu = []; if (!nv.cccd) thieu.push('CCCD'); if (!nv.ngaySinh) thieu.push('ngày sinh'); if (!nv.gioiTinh) thieu.push('giới tính'); if (coBH && !nv.soBHXH) thieu.push('mã số BHXH'); if (!L) thieu.push('loại HĐ'); if (!hTu) thieu.push('ngày bắt đầu HĐ'); if (!luong) thieu.push('mức lương');
+      rows.push({ maNV: nv.maNV, hoTen: nv.hoTen || '', soBHXH: nv.soBHXH || '', ngaySinh: nv.ngaySinh || '', gioiTinh: nv.gioiTinh || '', cccd: nv.cccd || '', chucVu: nv.chucVu || '', phongBan: nv.phongBan || '',
+        vt: bcldViTri(nv), luong: luong, pc: o.pc ? P : null, nnTu: '', nnDen: '', loaiHD: L, nhomHD: loai || (L ? '' : 'chua'),
+        kxd: loai === 'kxd' ? hTu : '', xdTu: loai === 'xd' ? hTu : '', xdDen: loai === 'xd' ? hDen : '', khacTu: loai === 'khac' ? hTu : '', khacDen: loai === 'khac' ? hDen : '',
+        bhTu: bhTu, bhDen: bhDen, coBH: coBH, ghiChu: gc.join('; '), thieu: thieu, nghi: nghi, vao: vao });
+    });
+    rows.sort(function (a, b) { var r = ['ql', 'cao', 'trung', 'khac'], x = r.indexOf(a.vt) - r.indexOf(b.vt); return x || String(a.vao || '9').localeCompare(String(b.vao || '9')) || a.hoTen.localeCompare(b.hoTen, 'vi'); });
+    return { ct: ctvTheoMa(ct, cfg) || { ma: ct, ten: ct }, tu: tu, den: den, chot: chot, rows: rows, boQua: boQua };
+  }
+  function bcldTong(rows) { var t = { n: rows.length, nam: 0, nu: 0 }; rows.forEach(function (r) { if (/^n[ữu]/i.test(r.gioiTinh)) t.nu++; else if (/nam/i.test(r.gioiTinh)) t.nam++; }); return t; }
+  function dfmtVN(s) { var p = parseD(s); return p ? pad(p.d) + '/' + pad(p.m) + '/' + p.y : ''; }
+  /* ===== v4.02: BÁO CÁO TĂNG / GIẢM BẢO HIỂM HẰNG THÁNG theo công ty + danh sách đóng cũ / đóng mới + tổng số tiền đóng.
+     Nguồn chính: bảng lương tháng (đã áp quy tắc ≥14 ngày không làm việc không đóng, trần 20 lần, HĐ có / không trích BH).
+     Tháng chưa có bảng lương: ước tính từ HĐ đang hiệu lực + tỷ lệ theo thời kỳ (ghi rõ "ước tính"). Bảng tổng hợp nội bộ để đối chiếu
+     khi lập hồ sơ báo tăng / giảm trên phần mềm BHXH điện tử – không thay mẫu D02 của cơ quan BHXH. */
+  function kyLui(ky, n) { var y = +ky.slice(0, 4), m = +ky.slice(5, 7) - (n || 1); while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + pad(m); }
+  function bhtgKy(dsNV, blRows, cfg, ct, ky) {
+    var M = {}, coBL = false, nvMap = {}; (dsNV || []).forEach(function (n) { nvMap[n.maNV] = n; });
+    (blRows || []).forEach(function (b) {
+      if (String(b.ky) !== ky) return; var nv = nvMap[b.maNV], c = b.congTy || (nv ? congTyNV(nv, cfg) : ''); if (c !== ct) return; coBL = true;
+      var x = { maNV: b.maNV, lbh: num(b.luongDongBH), xh: num(b.bhxh), yt: num(b.bhyt), tn: num(b.bhtn), xhDN: num(b.bhxhDN), ytDN: num(b.bhytDN), tnDN: num(b.bhtnDN) };
+      if (!(x.lbh > 0 && (x.xh + x.yt + x.tn + x.xhDN + x.ytDN + x.tnDN) > 0)) return;
+      var o = M[b.maNV]; if (o) ['lbh', 'xh', 'yt', 'tn', 'xhDN', 'ytDN', 'tnDN'].forEach(function (k) { o[k] = k === 'lbh' ? Math.max(o.lbh, x.lbh) : o[k] + x[k]; }); else M[b.maNV] = x;
+    });
+    if (coBL) return { nguon: 'bl', M: M };
+    var c2 = cfgTheoKy(cfg, ky), dau = ky + '-01', cuoi = ky + '-' + pad(new Date(+ky.slice(0, 4), +ky.slice(5, 7), 0).getDate());
+    var tranXH = num(c2.luongCoSo) * num(c2.heSoTranBHXH) || Infinity, tranTN = num(c2.luongToiThieuVung) * num(c2.heSoTranBHTN) || Infinity, nl = c2.tyLeNLD || {}, dn = c2.tyLeDN || {};
+    var nguong = num(cfg.nghiKLToiDaBH) || 14;
+    (dsNV || []).forEach(function (nv) {
+      if (congTyNV(nv, cfg) !== ct) return;
+      var vao = nv.ngayVao || '', nghi = nv.ngayNghi || (nv.trangThai === 'Đã nghỉ việc' ? '0000' : '');
+      if (vao && vao > cuoi) return; if (nghi && nghi <= dau) return;
+      var tu = vao && vao > dau ? vao : dau, den = nghi && nghi <= cuoi ? addDays(nghi, -1) : cuoi;
+      var lam = soNgayLamViec(tu, den), chuan = soNgayLamViec(dau, cuoi); if (chuan - lam >= nguong) return;
+      var h = null; hdDs(nv).forEach(function (x) { if (x.tuNgay <= den) h = x; });
+      var coBH = h ? hdCoBH(h) : (nv.thamGiaBH !== 'Không' && loaiLuongNV(nv) === 'bh' && HD_KHONG_BH.indexOf(nv.loaiHD || '') < 0);
+      if (!coBH) return;
+      var lbh = h ? (num(h.luongBH) || num(h.luongHD)) : (num(nv.luongBH) || num(nv.luongChinh)); if (!(lbh > 0)) return;
+      var bX = Math.min(lbh, tranXH), bT = Math.min(lbh, tranTN), R = Math.round;
+      M[nv.maNV] = { maNV: nv.maNV, lbh: lbh, xh: R(bX * num(nl.bhxh) / 100), yt: R(bX * num(nl.bhyt) / 100), tn: R(bT * num(nl.bhtn) / 100), xhDN: R(bX * num(dn.bhxh) / 100), ytDN: R(bX * num(dn.bhyt) / 100), tnDN: R(bT * num(dn.bhtn) / 100) };
+    });
+    return { nguon: 'uoc', M: M };
+  }
+  function bhtgTong(rows) {
+    var t = { n: rows.length, lbh: 0, xh: 0, yt: 0, tn: 0, xhDN: 0, ytDN: 0, tnDN: 0, nld: 0, dn: 0, tong: 0 };
+    rows.forEach(function (r) { ['lbh', 'xh', 'yt', 'tn', 'xhDN', 'ytDN', 'tnDN'].forEach(function (k) { t[k] += num(r[k]); }); });
+    t.nld = t.xh + t.yt + t.tn; t.dn = t.xhDN + t.ytDN + t.tnDN; t.tong = t.nld + t.dn; return t;
+  }
+  function bhtgTao(dsNV, blRows, cfg, o) {
+    o = o || {}; var ct = o.ct || dsCTV(cfg)[0].ma, ky = o.ky, kt = kyLui(ky, 1);
+    var A = bhtgKy(dsNV, blRows, cfg, ct, ky), B = bhtgKy(dsNV, blRows, cfg, ct, kt), nvMap = {}; (dsNV || []).forEach(function (n) { nvMap[n.maNV] = n; });
+    var dau = ky + '-01', cuoi = ky + '-' + pad(new Date(+ky.slice(0, 4), +ky.slice(5, 7), 0).getDate());
+    var info = function (ma, x) {
+      var n = nvMap[ma] || {}; x = x || {};
+      return Object.assign({ maNV: ma, hoTen: n.hoTen || ma, soBHXH: n.soBHXH || '', cccd: n.cccd || '', ngaySinh: n.ngaySinh || '', gioiTinh: n.gioiTinh || '', chucVu: n.chucVu || '', phongBan: n.phongBan || '' }, x,
+        { nld: num(x.xh) + num(x.yt) + num(x.tn), dn: num(x.xhDN) + num(x.ytDN) + num(x.tnDN) }, { tong: num(x.xh) + num(x.yt) + num(x.tn) + num(x.xhDN) + num(x.ytDN) + num(x.tnDN) });
+    };
+    var cu = [], moi = [], giam = [], dc = [];
+    Object.keys(A.M).forEach(function (ma) {
+      var a = A.M[ma], b = B.M[ma], n = nvMap[ma] || {}, r = info(ma, a);
+      if (b) { r.lbhTruoc = b.lbh; cu.push(r); if (a.lbh !== b.lbh) dc.push(Object.assign({}, r, { chenh: a.lbh - b.lbh, lyDo: a.lbh > b.lbh ? 'Tăng mức đóng' : 'Giảm mức đóng' })); }
+      else { r.lyDo = n.ngayVao && n.ngayVao >= dau && n.ngayVao <= cuoi ? 'Tăng mới – vào làm ' + dfmtVN(n.ngayVao) : n.ngayVao && n.ngayVao > kt + '-31' ? 'Tăng mới' : 'Tăng lại (tháng trước không đóng: nghỉ ≥14 ngày, HĐ không trích BH…)'; moi.push(r); }
+      if (!n.soBHXH) r.thieu = 'mã số BHXH';
+    });
+    Object.keys(B.M).forEach(function (ma) {
+      if (A.M[ma]) return; var b = B.M[ma], n = nvMap[ma] || {}, r = info(ma, b), ly;
+      if (n.ngayNghi && n.ngayNghi <= cuoi) ly = 'Nghỉ việc từ ' + dfmtVN(n.ngayNghi);
+      else if (congTyNV(n, cfg) !== ct) ly = 'Chuyển sang công ty khác';
+      else { var h = null; hdDs(n).forEach(function (x) { if (x.tuNgay <= cuoi) h = x; }); ly = h && !hdCoBH(h) ? 'Chuyển sang HĐ không trích BH' + (h.lyDo ? ' (' + h.lyDo + ')' : '') : 'Không đóng tháng này (nghỉ không lương / ốm / thai sản ≥14 ngày…)'; }
+      r.lyDo = ly; giam.push(r);
+    });
+    var xep = function (a, b) { return String(a.hoTen).localeCompare(String(b.hoTen), 'vi'); };
+    [cu, moi, giam, dc].forEach(function (d) { d.sort(xep); });
+    var tA = bhtgTong(cu.concat(moi)), tB = bhtgTong(Object.keys(B.M).map(function (ma) { return info(ma, B.M[ma]); }));
+    return { ct: ctvTheoMa(ct, cfg) || { ma: ct, ten: ct }, ky: ky, kyTruoc: kt, nguon: A.nguon, nguonTruoc: B.nguon, cu: cu, moi: moi, giam: giam, dieuChinh: dc,
+      tong: tA, tongTruoc: tB, tongCu: bhtgTong(cu), tongMoi: bhtgTong(moi), tongGiam: bhtgTong(giam), tyLe: (function () { var c = cfgTheoKy(cfg, ky); return { nld: c.tyLeNLD, dn: c.tyLeDN }; })() };
+  }
+  /* ===== v4.03: MÃ SỐ BẢO HIỂM – THUẾ của CBCNV: số sổ BHXH, tình trạng sổ, mã thẻ BHYT, nơi KCB ban đầu, hạn thẻ, MST (hoặc dùng số định danh), cơ quan thuế.
+     Kiểm định dạng, phát hiện trùng giữa các CBCNV, thẻ BHYT sắp / đã hết hạn; cập nhật hàng loạt (nhập tay hoặc Excel) chỉ các trường này. */
+  var MS_TRUONG = ['soBHXH', 'tinhTrangSo', 'soBHYT', 'noiKCB', 'hanBHYT', 'mst', 'mstCCCD', 'ngayCapMST', 'coQuanThue'];
+  var TT_SO_BHXH = ['Công ty đang giữ', 'Người lao động giữ', 'Đã chốt sổ, trả người lao động', 'Chờ cấp sổ / mã số mới', 'Chưa tham gia'];
+  function msSach(v) { return String(v == null ? '' : v).trim(); }
+  function msKiem(nv, homNay) {
+    var loi = [], cb = [], sach = function (v) { return msSach(v).replace(/[\s.]/g, ''); };
+    var x = sach(nv.soBHXH), y = sach(nv.soBHYT).toUpperCase(), m = sach(nv.mst);
+    if (x && !/^\d{10}$/.test(x)) loi.push({ k: 'soBHXH', t: 'Mã số BHXH phải gồm 10 chữ số' });
+    if (y && !/^\d{10}$/.test(y) && !/^[A-Z]{2}\d{13}$/.test(y)) loi.push({ k: 'soBHYT', t: 'Mã thẻ BHYT: 10 chữ số (mã số BHXH) hoặc 15 ký tự (2 chữ + 13 số)' });
+    if (y && x && /^[A-Z]{2}\d{13}$/.test(y) && y.slice(-10) !== x) cb.push({ k: 'soBHYT', t: '10 số cuối mã thẻ BHYT khác mã số BHXH' });
+    if (y && x && /^\d{10}$/.test(y) && y !== x) cb.push({ k: 'soBHYT', t: 'Mã thẻ BHYT (10 số) khác mã số BHXH' });
+    if (m && !mstHopLe(m)) loi.push({ k: 'mst', t: 'MST: 10 số, 10 số + 3 số chi nhánh, hoặc 12 số định danh' });
+    if (/^\d{12}$/.test(m.replace(/-/g, '')) && nv.cccd && m.replace(/-/g, '') !== sach(nv.cccd)) cb.push({ k: 'mst', t: 'MST 12 số khác số CCCD' });
+    if (nv.hanBHYT && homNay) { if (nv.hanBHYT < homNay) cb.push({ k: 'hanBHYT', t: 'Thẻ BHYT đã hết hạn ' + dfmtVN(nv.hanBHYT) }); else if (nv.hanBHYT <= addDays(homNay, 30)) cb.push({ k: 'hanBHYT', t: 'Thẻ BHYT hết hạn ' + dfmtVN(nv.hanBHYT) + ' (≤ 30 ngày)' }); }
+    var thieu = [], dangLam = nv.trangThai !== 'Đã nghỉ việc';
+    if (dangLam && !x && hdCoBHNV(nv)) thieu.push('mã số BHXH');
+    if (dangLam && !m) thieu.push('mã số thuế');
+    if (dangLam && !y && hdCoBHNV(nv)) thieu.push('mã thẻ BHYT');
+    return { loi: loi, canhBao: cb, thieu: thieu };
+  }
+  function hdCoBHNV(nv) { var ds = hdDs(nv), h = ds.length ? ds[ds.length - 1] : null; return h ? hdCoBH(h) : (nv.thamGiaBH !== 'Không' && loaiLuongNV(nv) === 'bh'); }
+  function msTrung(dsNV) {
+    var out = {}; ['soBHXH', 'soBHYT', 'mst'].forEach(function (k) {
+      var g = {}; (dsNV || []).forEach(function (n) { var v = msSach(n[k]).replace(/[\s.-]/g, '').toUpperCase(); if (v) (g[v] = g[v] || []).push(n.maNV); });
+      Object.keys(g).forEach(function (v) { if (g[v].length > 1) g[v].forEach(function (ma) { (out[ma] = out[ma] || []).push({ k: k, voi: g[v].filter(function (z) { return z !== ma; }) }); }); });
+    });
+    return out;
+  }
+  function msChuanDong(r) {                         // chuẩn hóa 1 dòng cập nhật
+    var o = {}; MS_TRUONG.forEach(function (k) { if (r[k] === undefined) return; var v = msSach(r[k]);
+      if (k === 'soBHXH' || k === 'mst') v = v.replace(/[\s.]/g, ''); if (k === 'soBHYT') v = v.replace(/[\s.]/g, '').toUpperCase();
+      if (k === 'hanBHYT' || k === 'ngayCapMST') { var p = parseD(v); if (v && !p) { var mm = v.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/); v = mm ? mm[3] + '-' + pad(+mm[2]) + '-' + pad(+mm[1]) : ''; } }
+      if (k === 'mstCCCD') v = /^(có|co|x|1|true)$/i.test(v) ? 'Có' : v ? 'Không' : '';
+      if (k === 'tinhTrangSo' && v && TT_SO_BHXH.indexOf(v) < 0) v = v.slice(0, 60);
+      o[k] = v.slice(0, 120); });
+    return o;
+  }
   function congTyNV(nv, cfg) {
     var ds = dsCTV(cfg), m = String((nv && nv.congTy) || '').trim().toUpperCase();
     return ds.some(function (x) { return x.ma === m; }) ? m : ds[0].ma;
@@ -3190,6 +3417,7 @@ var HRCORE = (function () {
     if (!Array.isArray(c.bienKy)) c.bienKy = clone(BIEN_KY_MD);
     if (vaOTQD(c.congThucLuong)) c._vaOT = 1;          // v3.31
     if (vaANCA(c.congThucLuong)) c._vaAn = 1;          // v3.32
+    if (vaLAMLE(c.congThucLuong)) c._vaLe = 1;         // v4.04
     if (c.cheDoBangLuong !== 'tach') c.cheDoBangLuong = 'gop';
     // bản ≤ 2.2: phòng ban là danh sách tên → chuyển thành danh mục bộ phận
     if (!stored || !Array.isArray(stored.boPhan)) {
@@ -3457,6 +3685,25 @@ var HRCORE = (function () {
   /* v3.31: công thức quy đổi giờ làm thêm – trước đây "IF(LA_THU_VIEC, …, 0)" nên HĐLĐ chính thức không được tính tiền làm thêm giờ */
   var OT_QD_CU2 = 'IF(LA_THU_VIEC, ROUND((OT200 * 2 + OT300 * 4 + OT150 * 1.5) / GIO_CONG_NGAY, 2), 0)';
   var OT_QD_MOI = 'IF(LA_THU_VIEC, ROUND((OT200 * 2 + OT300 * 4 + OT150 * 1.5) / GIO_CONG_NGAY, 2), ROUND((OT150 * HS_OT150 + OT200 * HS_OT200 + OT300 * HS_OT300) / GIO_CONG_NGAY, 2))';
+  /* v4.04: QUY CHẾ LÀM VIỆC NGÀY LỄ – ngày lễ đi làm = 100% lương thời gian + 200% lương lễ (lương lễ = lương đóng BH ÷ công chuẩn).
+     100% lương lễ đã có ở "Lương lễ, phép" (ngày lễ vẫn tính NGAY_LE); khoản LAMLE cộng thêm 100% lương thời gian + 100% lương lễ.
+     Giờ lễ không còn trong công quy đổi làm thêm (OT_QD). Khoản BULE bù cho đủ 300% lương theo HĐ (Điều 98 BLLĐ) khi quy chế thấp hơn. */
+  var OT_QD_LE = 'IF(LA_THU_VIEC, ROUND((OT200 * 2 + OT150 * 1.5) / GIO_CONG_NGAY, 2), ROUND((OT150 * HS_OT150 + OT200 * HS_OT200) / GIO_CONG_NGAY, 2))';
+  var OT_QD_LE_TEN = 'Công quy đổi từ giờ làm thêm ngày thường, nghỉ tuần (thử việc ×1,5 / ×2; chính thức theo hệ số ở Cài đặt) – giờ ngày lễ tính ở khoản "Lương làm việc ngày lễ"';
+  var CT_LE = [
+    { ma: 'NGAY_LAM_LE', ten: 'Số ngày đi làm vào ngày lễ, Tết (giờ lễ ÷ giờ công ngày)', nhom: 'trunggian', congThuc: 'OT300 / GIO_CONG_NGAY' },
+    { ma: 'LAMLE', ten: 'Lương làm việc ngày lễ, Tết (100% lương thời gian + thêm 100% lương lễ)', nhom: 'thunhap', phanLoai: 'tangca', congThuc: 'ROUND(LUONG_CHINH * TL_HD * HS_K / CC * NGAY_LAM_LE + LUONG_BH * TL_HD / CC * NGAY_LAM_LE, -2)', thue: 'congthuc', thueGT: 'GT * (1 - OT_TL_MIEN)', giamTruQC: false, ghiChu: 'Quy chế TAPACO: ngày lễ đi làm = 100% lương thời gian + 200% lương lễ (100% lương lễ đã trả ở "Lương lễ, phép, việc riêng").' },
+    { ma: 'BULE', ten: 'Bù đủ mức tối thiểu làm việc ngày lễ (300% lương theo HĐ – Điều 98 BLLĐ)', nhom: 'thunhap', phanLoai: 'tangca', congThuc: 'MAX(0, ROUND(3 * LUONG_BH * TL_HD / CC * NGAY_LAM_LE, -2) - LAMLE)', thue: 'congthuc', thueGT: 'GT * (1 - OT_TL_MIEN)', giamTruQC: false, ghiChu: 'Chỉ phát sinh khi khoản theo quy chế thấp hơn 300% lương theo hợp đồng của ngày làm lễ.' }
+  ];
+  function vaLAMLE(ds) {     // v4.04: vá bộ công thức TAPACO đã lưu – OT_QD còn đúng công thức v3.31 và chưa có LAMLE
+    if (!Array.isArray(ds) || ds.some(function (c) { return c && c.ma === 'LAMLE'; })) return false;
+    var q = ds.filter(function (c) { return c && c.ma === 'OT_QD'; })[0], i = ds.map(function (c) { return c && c.ma; }).indexOf('TANGCA');
+    if (!q || i < 0 || String(q.congThuc).replace(/\s+/g, '') !== OT_QD_MOI.replace(/\s+/g, '')) return false;
+    q.congThuc = OT_QD_LE; q.ten = OT_QD_LE_TEN;
+    var j = ds.map(function (c) { return c && c.ma; }).indexOf('OT_QD'); ds.splice(j + 1, 0, clone(CT_LE[0]));
+    i = ds.map(function (c) { return c && c.ma; }).indexOf('TANGCA'); ds.splice(i + 1, 0, clone(CT_LE[1]), clone(CT_LE[2]));
+    return true;
+  }
   /* v3.32: ăn ca theo số bữa (bảng chấm ăn ca) khi nơi làm việc khai phụ cấp/bữa; nếu không, theo ngày làm đủ 8 giờ như cũ */
   var ANCA_NGAY = 'IF(NGAY_AN > 0, NGAY_AN, NGAY_DU_CA) * TIEN_AN_NGAY';
   var ANCA_BUA = 'IF(SO_BUA * TIEN_AN_BUA > 0, SO_BUA * TIEN_AN_BUA, ' + ANCA_NGAY + ')';
@@ -3520,7 +3767,8 @@ var HRCORE = (function () {
     { ma: 'HS_HUONG', ten: 'Hệ số hưởng = tỷ lệ HĐ × K × công tính lương ÷ công chuẩn', nhom: 'trunggian', congThuc: 'TL_HD * HS_K * CONG_TL / CC' },
     { ma: 'NGAY_NGHI_CL', ten: 'Ngày nghỉ có lương (lễ + phép + việc riêng)', nhom: 'trunggian', congThuc: 'NGAY_LE + NGHI_HL' },
     { ma: 'TONG_TG', ten: 'Tổng lương thời gian (làm tròn trăm đồng)', nhom: 'trunggian', congThuc: 'ROUND(LUONG_CHINH * HS_HUONG + LUONG_BH * TL_HD / CC * NGAY_NGHI_CL, -2)' },
-    { ma: 'OT_QD', ten: 'Công quy đổi từ giờ làm thêm (thử việc: tăng ca ×1,5, CN ×2, lễ ×4; chính thức: theo hệ số làm thêm ở Cài đặt)', nhom: 'trunggian', congThuc: OT_QD_MOI, ghiChu: 'v3.31: tính cho mọi CBCNV (trước đây chỉ người thử việc). Chính thức: ngày thường ×1,5, nghỉ tuần ×2, lễ Tết ×3 (Điều 98 BLLĐ; lương ngày lễ đã trả riêng).' },
+    { ma: 'OT_QD', ten: OT_QD_LE_TEN, nhom: 'trunggian', congThuc: OT_QD_LE, ghiChu: 'v4.04: giờ ngày lễ tách sang khoản "Lương làm việc ngày lễ".' },
+    CT_LE[0],
     { ma: 'TONG_OT', ten: 'Tổng lương thời gian kể cả giờ làm thêm (làm tròn trăm đồng)', nhom: 'trunggian', congThuc: 'ROUND(LUONG_CHINH * TL_HD * HS_K * (CONG_TL + OT_QD) / CC + LUONG_BH * TL_HD / CC * NGAY_NGHI_CL, -2)' },
     { ma: 'LCB', ten: 'Lương cơ bản (theo mức đóng BH)', nhom: 'thunhap', phanLoai: 'luong', congThuc: 'LUONG_BH * HS_HUONG', thue: 'toanbo', giamTruQC: false },
     { ma: 'PCNO', ten: 'Tiền nhà', nhom: 'thunhap', phanLoai: 'phucap', congThuc: 'PC_NHAO * HS_HUONG', thue: 'toanbo', giamTruQC: true },
@@ -3531,6 +3779,7 @@ var HRCORE = (function () {
     { ma: 'LNGHI', ten: 'Lương lễ, phép, việc riêng', nhom: 'thunhap', phanLoai: 'luong', congThuc: 'LUONG_BH * TL_HD / CC * NGAY_NGHI_CL', thue: 'toanbo', giamTruQC: false },
     { ma: 'THUONGNS', ten: 'Thưởng năng suất, doanh thu', nhom: 'thunhap', phanLoai: 'thuong', congThuc: 'TONG_TG - (LCB + PCNO + PCXX + PCDT + PCCC + PCTN + LNGHI)', thue: 'toanbo', giamTruQC: true, ghiChu: 'Phần còn lại của lương thỏa thuận sau lương cơ bản và phụ cấp (đã gồm làm tròn).' },
     { ma: 'TANGCA', ten: 'Lương làm thêm giờ', nhom: 'thunhap', phanLoai: 'tangca', congThuc: 'TONG_OT - TONG_TG', thue: 'congthuc', thueGT: 'GT * (1 - OT_TL_MIEN)', giamTruQC: false, ghiChu: 'Tách riêng tiền làm thêm giờ (tổng lương không đổi). Miễn thuế TNCN phần giờ trong giới hạn luật lao động (Luật Thuế TNCN 109/2025, NĐ 253/2026); không tính vào lương đóng BH.' },
+    CT_LE[1], CT_LE[2],
     { ma: 'ANCA', ten: 'Tiền ăn ca', nhom: 'thunhap', phanLoai: 'phucap', congThuc: ANCA_BUA, thue: 'mientoida', thueGT: 1200000, giamTruQC: false, ghiChu: 'Quy chế: chỉ ngày làm đủ 8 giờ được ăn ca (VP, DA theo mức ở Cài đặt → Nơi làm việc); làm nửa ngày không có. Có bảng chấm ăn ca và nơi làm việc khai phụ cấp/bữa: tính theo số bữa. Miễn thuế tối đa MIN(1,2 triệu; ngày công thực tế × 1,2 triệu ÷ 22).' },
     { ma: 'THUONGKT', ten: 'Thưởng theo quyết định', nhom: 'thunhap', phanLoai: 'thuong', congThuc: 'THUONG', thue: 'congthuc', thueGT: 'THUONG_CHIU_THUE', giamTruQC: true },
     { ma: 'TRUYLINH', ten: 'Truy lĩnh', nhom: 'thunhap', phanLoai: 'khac', congThuc: 'TRUY_LINH', thue: 'toanbo', giamTruQC: false }
@@ -5274,6 +5523,44 @@ var HRCORE = (function () {
     // env: { db:{table(name),dirty(name)}, hash(str), uuid(), now(), today(), sessions:{get,put,del}, log(row), attempts:{get,put} }
     var db = env.db;
     function T(n) { return db.table(n); }
+    /* v3.99: BỘ NHỚ ĐỌC – không trích xuất lại cùng một ảnh / tệp: chữ OCR (theo nội dung tệp và theo mã tệp Drive), kết quả AI đọc chứng từ
+       (theo nội dung lời nhắc + ảnh) giữ 6 giờ trong bộ đệm máy chủ (CacheService). Đọc lần 2 (gửi ngay, đọc nền, đề xuất → lập phiếu,
+       chọn thêm tệp công văn, lịch chạy…) trả kết quả tức thì thay vì gọi lại Drive OCR / AI. */
+    var BN_MEM = {}, BN_LOAI = ['phieukho', 'cccd', 'congvan', 'bctep'];
+    function bnLay(k) { var x = env.dem ? env.dem.lay('bn_' + k) : BN_MEM[k]; return x == null || x === '' ? null : x; }
+    function bnCat(k, v) { v = String(v == null ? '' : v); if (!v || v.length > 95000) return; if (env.dem) env.dem.cat('bn_' + k, v); else BN_MEM[k] = v; }
+    function bnBam(x) { x = String(x == null ? '' : x); return env.hash ? env.hash(x) : x.length + '_' + x.slice(0, 40) + x.slice(-40); }
+    (function () {
+      if (env.__bnDoc) return; env.__bnDoc = 1;
+      if (env.ai && typeof env.ai.goi === 'function') {
+        var g0 = env.ai.goi;
+        env.ai.goi = function (o) {
+          o = o || {}; var anh = Array.isArray(o.anh) ? o.anh : [];
+          if (o.boDem || BN_LOAI.indexOf(o.loai) < 0) return g0.call(env.ai, o);   // chỉ việc ĐỌC CHỨNG TỪ (kết quả cố định theo nội dung); phân tích, trò chuyện… luôn gọi mới
+          var k = 'ai_' + bnBam(JSON.stringify([o.loai || '', o.he || '', o.nd || '', o.maxTok || 0, o.nhanh ? 1 : 0, anh.map(function (a) { return bnBam(a && (a.data || a)); })]));
+          var c = bnLay(k); if (c != null) return c;
+          var kq = g0.call(env.ai, o); if (typeof kq === 'string' && kq.length > 2) bnCat(k, kq);
+          return kq;
+        };
+      }
+      if (typeof env.ocrAnh === 'function') {
+        var o0 = env.ocrAnh;
+        env.ocrAnh = function (data, mime) { var k = 'ocrA_' + bnBam(data), c = bnLay(k); if (c != null) return c; var x = o0(data, mime); if (x) bnCat(k, x); return x; };
+      }
+      if (typeof env.ocrNhieu === 'function') {
+        var n0 = env.ocrNhieu;
+        env.ocrNhieu = function (ds) {
+          ds = ds || []; var ks = ds.map(function (f) { return 'ocrA_' + bnBam(f && f.data); }), out = ks.map(bnLay), thieu = [];
+          out.forEach(function (x, i) { if (x == null) thieu.push(i); });
+          if (thieu.length) { var kq = n0(thieu.map(function (i) { return ds[i]; })) || []; thieu.forEach(function (i, j) { out[i] = kq[j] || ''; if (out[i]) bnCat(ks[i], out[i]); }); }
+          return out.map(function (x) { return x || ''; });
+        };
+      }
+      if (env.files && typeof env.files.put === 'function') {
+        var p0 = env.files.put;
+        env.files.put = function (f) { var id = p0.apply(env.files, arguments); try { if (id && f && f.data && /^(image\/|application\/pdf)/.test(f.mime || '')) bnCat('fh_' + id, bnBam(f.data)); } catch (e) { } return id; };
+      }
+    })();
     /* v3.14: lượt chấm công GPS ghi thêm theo thời gian (thoiGian tăng dần theo dòng) – chỉ cần đọc phần cuối từ mốc tu (yyyy-mm-dd).
        Lượt có ngày ≥ tu luôn được ghi lúc ≥ tu nên không sót. */
     function gpsTu(tu) { return db.tail ? db.tail('ChamCongGPS', 'thoiGian', String(tu || '')) : T('ChamCongGPS'); }
@@ -5664,6 +5951,8 @@ var HRCORE = (function () {
       var o = cur || {};
       cols.forEach(function (c) { if (r[c] !== undefined) o[c] = isNumCol('NhanVien', c) ? num(r[c]) : (c === 'phuCap' ? JSON.stringify(parseJSON(r[c], {})) : String(r[c]).trim()); });
       o.maNV = ma; o.capNhat = env.now();
+      if (o.mstCCCD === 'Có' && !String(o.mst || '').trim() && o.cccd) o.mst = String(o.cccd).replace(/\D/g, '');   // v4.03: dùng số định danh làm MST
+      ['soBHXH', 'mst'].forEach(function (k) { if (o[k]) o[k] = String(o[k]).replace(/[\s.]/g, ''); }); if (o.soBHYT) o.soBHYT = String(o.soBHYT).replace(/[\s.]/g, '').toUpperCase();
       if (!o.trangThai) o.trangThai = 'Đang làm việc';
       if (r.trangThai !== undefined || r.ngayNghi !== undefined) {      // v3.18: sửa tay trạng thái / ngày chấm dứt trong hồ sơ
         if (o.ngayNghi && !parseD(o.ngayNghi)) err('Ngày chấm dứt hợp đồng không hợp lệ.');
@@ -5783,11 +6072,137 @@ var HRCORE = (function () {
       logDoi(s, 'hd.save', nv.maNV, truoc, { lichSuHD: nv.lichSuHD, loaiHD: nv.loaiHD, loaiLuong: nv.loaiLuong });
       return { nv: nv, tl: tl, kyDaDuyet: hdKyDaDuyet(nv.maNV, h.tuNgay), qt: T('QuaTrinh').filter(function (x) { return x.maNV === nv.maNV; }) };
     };
+    /* ===================== v3.99: KÝ HỢP ĐỒNG ĐIỆN TỬ =====================
+       Ba cách, chọn theo loại hợp đồng để có giá trị pháp lý cao nhất theo luật hiện hành:
+       • econtract – HĐLĐ (và học nghề, CTV nếu muốn): NĐ 337/2025/NĐ-CP (hiệu lực 01/01/2026): HĐLĐ điện tử phải giao kết qua hệ thống eContract
+         của nhà cung cấp đủ điều kiện, CHỮ KÝ SỐ + dấu thời gian của các bên, nhà cung cấp chứng thực và gửi Nền tảng HĐLĐ điện tử (Bộ Nội vụ) cấp ID
+         trong 24 giờ. App lập bản PDF từ mẫu đã duyệt + kiểm tra pháp lý, lưu mã băm SHA-256, nhận lại bản đã ký số, kiểm tra sơ bộ chữ ký số
+         (tên người ký, thời điểm, toàn vẹn nội dung), lưu ID hợp đồng điện tử. App KHÔNG tự thay thế eContract.
+       • dientu – hợp đồng dân sự (dịch vụ, khoán cá nhân), phụ lục, thỏa thuận nội bộ: chữ ký điện tử theo Luật Giao dịch điện tử 2023 –
+         xác thực bằng mật khẩu tài khoản, chữ ký tay trên màn hình, đối chiếu mã băm tệp, nhật ký ký (thời điểm, thiết bị). HĐLĐ không dùng cách này.
+       • giay – in, ký tay + đóng dấu, quét bản đã ký lưu vào hồ sơ. */
+    var KY_KIEU = { econtract: 'Chữ ký số qua nhà cung cấp eContract (NĐ 337/2025)', dientu: 'Ký điện tử trong app (Luật GDĐT 2023)', giay: 'Ký tay bản giấy, lưu bản quét' };
+    function kyPub(x) { var o = Object.assign({}, x); ['ben', 'thongTinKy', 'lichSu', 'kiemTra'].forEach(function (k) { o[k] = parseJSON(x[k], k === 'thongTinKy' || k === 'kiemTra' ? {} : []); }); return o; }
+    function kyLay(id) { var x = T('KyHD').filter(function (r) { return r.id === id; })[0]; if (!x) err('Không tìm thấy hồ sơ ký.'); return x; }
+    function kyLaBen(s, x) { return parseJSON(x.ben, []).some(function (b) { return b.username && b.username === s.username; }); }
+    function kyXem(s, x) { if (!can(s, 'edit_nv') && !kyLaBen(s, x) && !(s.maNV && s.maNV === x.maNV)) err('Không có quyền xem hồ sơ ký này.'); }
+    function kyNhat(x, s, viec, ct) { var ls = parseJSON(x.lichSu, []); ls.push({ luc: env.now(), u: s.username, ai: s.hoTen || s.username, viec: viec, ct: String(ct || '').slice(0, 300) }); x.lichSu = JSON.stringify(ls.slice(-60)); x.capNhat = env.now(); }
+    function kyCapHD(x, tt) {
+      var nv = findNV(x.maNV); if (!nv) return; var ds = hdTatCa(nv), h = ds.filter(function (r) { return r.id === x.hdId; })[0]; if (!h) return;
+      h.kyId = x.id; h.kyTT = tt; h.kyKieu = x.kieu; nv.lichSuHD = JSON.stringify(ds); nv.capNhat = env.now(); D('NhanVien');
+    }
+    function kyBaoBen(x, t, b) { bao(parseJSON(x.ben, []).filter(function (p) { return p.username && !p.luc; }).map(function (p) { return p.username; }), { loai: 'kyhd', t: t, b: b, tag: 'kyhd_' + x.id, mo: '#v=kyhd' }); }
+    H['ky.tao'] = function (req, s) {
+      need(s, 'edit_nv');
+      var nv = findNV(req.maNV); if (!nv) err('Không tìm thấy nhân viên.');
+      var h = hdTatCa(nv).filter(function (r) { return r.id === req.hdId; })[0]; if (!h || h.trangThai === 'Đã hủy') err('Không tìm thấy dòng hợp đồng còn hiệu lực.');
+      var kieu = String(req.kieu || ''); if (!KY_KIEU[kieu]) err('Chọn cách ký.');
+      if (T('KyHD').some(function (r) { return r.hdId === h.id && r.trangThai !== 'Đã hủy'; })) err('Hợp đồng này đã có hồ sơ ký – mở hồ sơ đó (hủy nếu cần lập lại).');
+      var m = T('MauHD').filter(function (r) { return r.id === req.mauId; })[0];
+      if (!m || m.trangThai !== 'Đang dùng' || !(m.loaiHD === h.loaiHD || parseJSON(m.apDung, []).indexOf(h.loaiHD) >= 0)) err('Chỉ lập hồ sơ ký từ mẫu hợp đồng ĐÃ DUYỆT ("Đang dùng") đúng loại ' + h.loaiHD + '.');
+      var kpl = hdKiemPhapLy(nv, h, getCfg());
+      if (kpl.loi.length) err('Chưa ký được – còn lỗi pháp lý: ' + kpl.loi.join(' · '));
+      if (kieu === 'dientu' && kpl.laHDLD) err('HĐLĐ ký điện tử phải qua nhà cung cấp eContract bằng chữ ký số (NĐ 337/2025/NĐ-CP) – chọn "Chữ ký số qua eContract" hoặc "Ký tay bản giấy".');
+      var f = req.file || {}; if (!f.data || !/(wordprocessingml|pdf)/.test(f.mime || '')) err('Thiếu tệp hợp đồng (Word / PDF) đã trộn từ mẫu.');
+      if (String(f.data).length > 14e6) err('Tệp hợp đồng quá lớn.');
+      var data = f.data, mime = f.mime, ten = String(f.name || 'HopDong.docx').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 140), pdf = /pdf/.test(mime), ghi = '';
+      if (!pdf && env.pdfTuDocx) { try { data = env.pdfTuDocx(f.data, ten); mime = 'application/pdf'; ten = ten.replace(/\.docx$/i, '') + '.pdf'; pdf = true; } catch (e) { ghi = 'Chưa chuyển được sang PDF (' + String(e.message || e).slice(0, 120) + ') – dùng tệp Word.'; } }
+      else if (!pdf) ghi = 'Bản dùng thử: không chuyển PDF – dùng tệp Word.';
+      var sha = env.shaB64 ? env.shaB64(data) : (data === f.data && /^[0-9a-f]{64}$/.test(String(req.sha || '')) ? req.sha : '');
+      if (!sha) err('Không tính được mã băm SHA-256 của tệp hợp đồng.');
+      var fid = env.files.put({ name: 'KY_' + ten, mime: mime, data: data, maNV: nv.maNV, hoTen: nv.hoTen });
+      var ctMa = congTyNV(nv, getCfg()), ct = (getCfg().congTyTV || []).filter(function (c) { return c.ma === ctMa; })[0] || {};
+      var uA = String(req.benA || ''), uB = userCuaNV(nv.maNV), UA = T('Users').filter(function (u) { return u.username === uA && u.active !== 'Không'; })[0];
+      if (kieu === 'dientu') { if (!UA) err('Chọn tài khoản người đại diện Công ty ký (Bên A).'); if (!uB) err('Người lao động chưa có tài khoản app – tạo tài khoản, hoặc chọn ký số / bản giấy.'); if (uA === uB) err('Bên A và Bên B phải là hai người khác nhau.'); }
+      var ben = [{ ben: 'A', vaiTro: 'Người sử dụng lao động / bên thuê', username: UA ? UA.username : '', hoTen: UA ? (UA.hoTen || UA.username) : (ct.daiDien || ''), chucVu: ct.chucVuDD || '', donVi: ct.ten || getCfg().congTy || '' },
+        { ben: 'B', vaiTro: kpl.laHDLD ? 'Người lao động' : 'Bên nhận', username: uB, hoTen: nv.hoTen, chucVu: nv.chucVu || '', cccd: nv.cccd || '' }];
+      var x = { id: newId(), maNV: nv.maNV, hdId: h.id, soHD: h.soHD || '', loaiHD: h.loaiHD, kieu: kieu, trangThai: kieu === 'dientu' ? 'Chờ ký' : kieu === 'econtract' ? 'Chờ ký số' : 'Chờ ký giấy',
+        fileId: fid, tenFile: ten, mime: mime, sha: sha, mauId: m.id, tenMau: m.ten, ben: JSON.stringify(ben), kiemTra: JSON.stringify(kpl), ghiChu: [ghi, String(req.ghiChu || '').slice(0, 300)].filter(Boolean).join(' '),
+        nhaCC: '', idNenTang: '', fileKy: '', tenFileKy: '', shaKy: '', thongTinKy: '', nguoiTao: s.username, taoLuc: env.now(), capNhat: env.now(), hoanTat: '', lichSu: '[]' };
+      kyNhat(x, s, 'Lập hồ sơ ký', KY_KIEU[kieu] + ' · mẫu ' + m.ten + ' · SHA-256 ' + sha.slice(0, 16) + '…');
+      T('KyHD').push(x); D('KyHD'); kyCapHD(x, x.trangThai);
+      if (kieu === 'dientu') kyBaoBen(x, 'Hợp đồng chờ bạn ký', (h.loaiHD + (h.soHD ? ' số ' + h.soHD : '')) + ' – ' + nv.hoTen + '. Mở app → Ký hợp đồng.');
+      log(s, 'ky.tao', nv.maNV + ' ' + (h.soHD || h.loaiHD) + ' · ' + kieu);
+      return kyPub(x);
+    };
+    H['ky.ds'] = function (req, s) {
+      var ds = T('KyHD').filter(function (x) {
+        if (req.cuaToi) return kyLaBen(s, x) || (s.maNV && x.maNV === s.maNV && x.kieu !== 'dientu');
+        if (!can(s, 'edit_nv')) return false; return !req.maNV || x.maNV === req.maNV;
+      });
+      return { ds: ds.map(kyPub).sort(function (a, b) { return a.taoLuc < b.taoLuc ? 1 : -1; }) };
+    };
+    H['ky.tep'] = function (req, s) {
+      var x = kyLay(req.id); kyXem(s, x);
+      var fid = req.loai === 'ky' ? x.fileKy : req.loai === 'chuky' ? (parseJSON(x.ben, []).filter(function (b) { return b.ben === req.ben; })[0] || {}).chuKyId : x.fileId;
+      if (!fid) err('Chưa có tệp.'); var f = env.files.get(fid); if (!f) err('Không đọc được tệp trên Drive.');
+      return { data: f.data, mime: req.loai === 'ky' ? (x.mimeKy || 'application/pdf') : req.loai === 'chuky' ? 'image/png' : x.mime, name: req.loai === 'ky' ? x.tenFileKy : x.tenFile };
+    };
+    H['ky.ky'] = function (req, s) {
+      var x = kyLay(req.id); if (x.kieu !== 'dientu') err('Hồ sơ này ký bằng ' + KY_KIEU[x.kieu].toLowerCase() + ', không ký trong app.');
+      if (x.trangThai !== 'Chờ ký') err('Hồ sơ đang ở trạng thái "' + x.trangThai + '".');
+      var ben = parseJSON(x.ben, []), b = ben.filter(function (p) { return p.username === s.username && !p.luc; })[0];
+      if (!b) err('Bạn không phải bên ký của hợp đồng này, hoặc đã ký rồi.');
+      if (req.dongY !== true) err('Xác nhận đã đọc, hiểu và đồng ý toàn bộ nội dung hợp đồng.');
+      if (String(req.sha || '') !== x.sha) err('Nội dung tệp bạn xem khác bản đã lập (mã băm không khớp) – không ký. Tải lại hợp đồng.');
+      var key = 'kyfail_' + s.username, fails = num(env.attempts.get(key)); if (fails >= 5) err('Nhập sai mật khẩu quá 5 lần – thử lại sau 10 phút.');
+      var u = T('Users').filter(function (z) { return z.username === s.username; })[0];
+      if (!u || u.passHash !== hashPw(String(req.matKhau || ''), u.salt)) { env.attempts.put(key, fails + 1); err('Mật khẩu xác thực không đúng.'); }
+      env.attempts.put(key, 0);
+      var ck = String(req.chuKy || ''); if (!/^iVBOR/.test(ck) || ck.length < 300 || ck.length > 200000) err('Ký tay vào ô chữ ký trước.');
+      b.chuKyId = env.files.put({ name: 'ChuKy_' + b.ben + '_' + (x.soHD || x.id) + '.png', mime: 'image/png', data: ck, maNV: x.maNV, hoTen: b.hoTen });
+      b.luc = env.now(); b.thietBi = String(req.thietBi || '').slice(0, 200); b.cach = 'Mật khẩu tài khoản ' + s.username + ' + chữ ký tay trên màn hình; đối chiếu SHA-256 tệp';
+      x.ben = JSON.stringify(ben); kyNhat(x, s, 'Bên ' + b.ben + ' ký', b.hoTen + ' · ' + b.thietBi);
+      var xong = ben.every(function (p) { return p.luc; });
+      if (xong) { x.trangThai = 'Hoàn tất'; x.hoanTat = env.now(); kyNhat(x, s, 'Hoàn tất', 'Các bên đã ký – hợp đồng có hiệu lực theo thỏa thuận'); }
+      D('KyHD'); kyCapHD(x, x.trangThai);
+      if (!xong) kyBaoBen(x, 'Hợp đồng chờ bạn ký', b.hoTen + ' (Bên ' + b.ben + ') đã ký ' + (x.loaiHD + (x.soHD ? ' số ' + x.soHD : '')) + '. Mở app → Ký hợp đồng.');
+      else bao([x.nguoiTao].concat(ben.map(function (p) { return p.username; })), { loai: 'kyhd', t: 'Hợp đồng đã ký xong', b: x.loaiHD + (x.soHD ? ' số ' + x.soHD : ''), tag: 'kyhd_' + x.id, mo: '#v=kyhd' });
+      log(s, 'ky.ky', x.maNV + ' ' + (x.soHD || x.loaiHD) + ' bên ' + b.ben);
+      return kyPub(x);
+    };
+    H['ky.taiky'] = function (req, s) {
+      need(s, 'edit_nv'); var x = kyLay(req.id);
+      if (x.kieu === 'dientu') err('Hồ sơ ký điện tử trong app – không tải bản ký ngoài.');
+      if (x.trangThai === 'Đã hủy') err('Hồ sơ đã hủy.');
+      var f = req.file || {}; if (!f.data) err('Chọn tệp hợp đồng đã ký.');
+      if (x.kieu === 'econtract' && !/pdf/.test(f.mime || '')) err('Bản ký số phải là tệp PDF tải từ hệ thống eContract.');
+      var kt = aiO(req.kt), so = num(kt.soChuKy);
+      if (x.kieu === 'econtract') {
+        if (env.pdfDemChuKy) { var ds = env.pdfDemChuKy(f.data); if (ds >= 0) so = Math.min(so || ds, ds); }
+        if (!(so > 0)) err('Không tìm thấy chữ ký số trong tệp PDF – tải đúng bản đã ký số từ eContract.');
+      }
+      x.fileKy = env.files.put({ name: 'DAKY_' + String(f.name || 'HopDong.pdf').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 140), mime: f.mime, data: f.data, maNV: x.maNV, hoTen: '' });
+      x.tenFileKy = String(f.name || '').slice(0, 160); x.mimeKy = f.mime; x.shaKy = env.shaB64 ? env.shaB64(f.data) : (/^[0-9a-f]{64}$/.test(String(req.sha || '')) ? req.sha : '');
+      x.thongTinKy = JSON.stringify({ soChuKy: so, ds: aiDs(kt.ds, 10).map(function (c) { c = aiO(c); return { ten: aiS(c.ten, 160), noiCap: aiS(c.noiCap, 160), luc: aiS(c.luc, 40), toanVen: c.toanVen === true, phuToan: c.phuToan === true, dauTG: c.dauTG === true, thuatToan: aiS(c.thuatToan, 20) }; }) });
+      if (req.nhaCC != null) x.nhaCC = String(req.nhaCC).trim().slice(0, 120); if (req.idNenTang != null) x.idNenTang = String(req.idNenTang).trim().slice(0, 80);
+      x.trangThai = x.kieu === 'giay' ? 'Hoàn tất' : x.idNenTang ? 'Hoàn tất' : (so >= 2 ? 'Đã ký số – chờ ID' : 'Đã ký số 1 bên');
+      if (x.trangThai === 'Hoàn tất') x.hoanTat = env.now();
+      kyNhat(x, s, x.kieu === 'giay' ? 'Lưu bản giấy đã ký' : 'Nhận bản ký số', (so ? so + ' chữ ký số' : '') + (x.idNenTang ? ' · ID ' + x.idNenTang : '') + (x.nhaCC ? ' · ' + x.nhaCC : ''));
+      D('KyHD'); kyCapHD(x, x.trangThai); log(s, 'ky.taiky', x.maNV + ' ' + (x.soHD || x.loaiHD) + ' → ' + x.trangThai);
+      return kyPub(x);
+    };
+    H['ky.id'] = function (req, s) {
+      need(s, 'edit_nv'); var x = kyLay(req.id); if (x.kieu !== 'econtract') err('Chỉ hồ sơ ký số eContract có ID.');
+      var id = String(req.idNenTang || '').trim(); if (!id) err('Nhập ID hợp đồng lao động điện tử do Nền tảng cấp.');
+      x.idNenTang = id.slice(0, 80); if (req.nhaCC != null) x.nhaCC = String(req.nhaCC).trim().slice(0, 120);
+      if (x.fileKy && x.trangThai !== 'Hoàn tất') { x.trangThai = 'Hoàn tất'; x.hoanTat = env.now(); }
+      kyNhat(x, s, 'Ghi ID HĐLĐ điện tử', x.idNenTang); D('KyHD'); kyCapHD(x, x.trangThai);
+      return kyPub(x);
+    };
+    H['ky.huy'] = function (req, s) {
+      need(s, 'edit_nv'); var x = kyLay(req.id); var ly = String(req.lyDo || '').trim(); if (!ly) err('Nhập lý do hủy.');
+      if (x.trangThai === 'Đã hủy') err('Đã hủy.');
+      if (x.trangThai === 'Hoàn tất' && s.role !== 'admin') err('Hợp đồng đã ký xong – chỉ Quản trị hủy hồ sơ ký; thay đổi nội dung bằng phụ lục / HĐ mới.');
+      x.trangThai = 'Đã hủy'; kyNhat(x, s, 'Hủy hồ sơ ký', ly); D('KyHD'); kyCapHD(x, '');
+      return kyPub(x);
+    };
     H['hd.huy'] = function (req, s) {
       need(s, 'edit_nv');
       var nv = findNV(req.maNV); if (!nv) err('Không tìm thấy nhân viên.');
       var ds = hdTatCa(nv), h = ds.filter(function (x) { return x.id === req.id; })[0]; if (!h) err('Không tìm thấy dòng hợp đồng.');
       if (h.trangThai === 'Đã hủy') err('Dòng này đã hủy.');
+      if (h.kyTT === 'Hoàn tất' && s.role !== 'admin') err('Hợp đồng đã ký xong – không hủy dòng; chấm dứt / thay đổi bằng phụ lục hoặc hợp đồng mới (Quản trị mới hủy được).');
       var ly = String(req.lyDo || '').trim(); if (!ly) err('Nhập lý do hủy dòng (VD: nhập sai số liệu).');
       var truoc = nv.lichSuHD;
       h.trangThai = 'Đã hủy'; h.lyDoHuy = ly.slice(0, 300); h.nguoiHuy = s.hoTen || s.username; h.lucHuy = env.now();
@@ -5820,6 +6235,27 @@ var HRCORE = (function () {
       return n;
     }
 
+    H['nv.maso'] = function (req, s) {               // v4.03: cập nhật mã số BH – thuế (1 hoặc nhiều CBCNV), chỉ các trường này
+      need(s, 'edit_nv');
+      var ds = req.ds || [], kq = [], loi = [], rows = T('NhanVien');
+      if (!ds.length) err('Không có dòng nào.'); if (ds.length > 2000) err('Tối đa 2000 dòng / lần.');
+      ds.forEach(function (r, i) {
+        var cur = r.maNV ? findNV(String(r.maNV).trim().toUpperCase()) : null;
+        if (!cur && r.cccd) { var cc = String(r.cccd).replace(/\D/g, ''); cur = rows.filter(function (n) { return String(n.cccd || '').replace(/\D/g, '') === cc && cc; })[0] || null; }
+        if (!cur) { loi.push({ dong: i + 1, t: 'Không tìm thấy CBCNV ' + (r.maNV || r.cccd || '') }); return; }
+        var o = msChuanDong(r), thu = Object.assign({}, cur, o);
+        if (thu.mstCCCD === 'Có' && !thu.mst && thu.cccd) o.mst = String(thu.cccd).replace(/\D/g, '');
+        var k = msKiem(Object.assign({}, cur, o));
+        var sau = Object.assign({}, cur, o), so = function (v) { return String(v || '').replace(/[\s.-]/g, '').toUpperCase(); };
+        ['soBHXH', 'mst'].forEach(function (f) { if (!so(sau[f])) return; var tr = rows.filter(function (n) { return n.maNV !== cur.maNV && so(n[f]) === so(sau[f]); })[0]; if (tr) k.loi.push({ k: f, t: (f === 'mst' ? 'MST' : 'Mã số BHXH') + ' trùng với ' + tr.hoTen + ' (' + tr.maNV + ')' }); });
+        if (k.loi.length && !req.choPhepLoi) { loi.push({ dong: i + 1, maNV: cur.maNV, t: k.loi.map(function (x) { return x.t; }).join('; ') }); return; }
+        var doi = Object.keys(o).filter(function (f) { return String(cur[f] || '') !== String(o[f] || ''); });
+        if (!doi.length) return;
+        var truoc = Object.assign({}, cur); doi.forEach(function (f) { cur[f] = o[f]; }); cur.capNhat = env.now();
+        kq.push(cur); logDoi(s, 'nv.update', cur.maNV, truoc, cur);
+      });
+      return { capNhat: kq, loi: loi };
+    };
     H['nv.thue'] = function (req, s) {               // v3.26: trạng thái tính thuế theo thời điểm (TCHC, Kế toán lương)
       if (!can(s, 'edit_nv') && !can(s, 'payroll')) err('Bạn không có quyền thực hiện thao tác này.');
       var nv = findNV(req.maNV); if (!nv) err('Không tìm thấy nhân viên.');
@@ -6517,9 +6953,13 @@ var HRCORE = (function () {
       var nv = {}; T('NhanVien').forEach(function (n) { nv[n.maNV] = n; });
       return T('Users').filter(function (u) { return u.active !== 'Không' && u.username !== 'system'; }).map(function (u) {
         var n = nv[u.maNV] || {};
-        return { username: u.username, hoTen: u.hoTen || n.hoTen || u.username, phongBan: n.phongBan || ROLES[u.role] || '', chucVu: n.chucVu || '', maNV: u.maNV || '' };
+        var o = { username: u.username, hoTen: u.hoTen || n.hoTen || u.username, phongBan: n.phongBan || ROLES[u.role] || '', chucVu: n.chucVu || '', maNV: u.maNV || '' };
+        if (chatNghi(u, n)) o.nghi = 1;                // v3.98: đã nghỉ việc → ẩn khỏi danh bạ / chọn người (vẫn giữ tên trong tin nhắn cũ)
+        return o;
       });
     }
+    function chatNghi(u, n) { n = n || {}; return !!u.maNV && (n.trangThai === 'Đã nghỉ việc' || (!!n.ngayNghi && n.ngayNghi <= env.today())); }
+    function chatNghiU(un) { var u = T('Users').filter(function (x) { return x.username === un; })[0]; if (!u) return false; var n = T('NhanVien').filter(function (x) { return x.maNV === u.maNV; })[0]; return chatNghi(u, n); }
     function chatBao(users) { env.chat.bump(users); }
     function chatGhi(s, htId, loai, noiDung, extra) {
       var row = { id: newId(), hoiThoai: htId, username: s.username, hoTen: s.hoTen || s.username, loai: loai, noiDung: noiDung || '', tep: '', traLoi: '', thoiGian: env.now() };
@@ -6786,6 +7226,7 @@ var HRCORE = (function () {
       if (u === s.username) err('Không nhắn cho chính mình.');
       if (!chatUserOK(u)) err('Tài khoản không tồn tại hoặc đã bị khóa.');
       var mine = chatTVs(s.username).map(function (x) { return x.hoiThoai; });
+      if (chatNghiU(u) && !T('HoiThoai').some(function (x) { return x.loai === 'rieng' && mine.indexOf(x.id) >= 0 && chatMem(x.id).some(function (m) { return m.username === u; }); })) err('Người này đã nghỉ việc – không bắt đầu trò chuyện mới.');
       var h = T('HoiThoai').filter(function (x) { return x.loai === 'rieng' && mine.indexOf(x.id) >= 0 && chatMem(x.id).some(function (m) { return m.username === u; }); })[0];
       if (!h) {
         h = { id: newId(), loai: 'rieng', ten: '', mau: '', moTa: '', taoBoi: s.username, taoLuc: env.now(), capNhat: env.now(), tinCuoi: '', trangThai: '' };
@@ -6921,6 +7362,7 @@ var HRCORE = (function () {
       var cfL = getCfg();                           // v3.8: áp bảng phân quyền
       var bay = env.now().slice(0, 16), hom = bay.slice(0, 10), n = 0, bao = {};
       if (cfL.hdNhacNgay !== hom && bay.slice(11) >= '07:00') { try { setCfg({ hdNhacNgay: hom }); hdNhac(); } catch (e) { } }
+      try { khoGhiNhanTuDong(); } catch (e) { }   // v3.98: phiếu kho gửi ngay – AI ghi nhận sau
       try { nlKyTuDong(); } catch (e) { try { console.log('nlKyTuDong: ' + (e && e.message || e)); } catch (e2) { } }   // v3.91: kỳ test năng lực hằng tháng   // v3.33: nhắc HĐLĐ sắp hết hạn, mỗi ngày 1 lần
       T('ChatMuc').forEach(function (m) {
         if (m.trangThai !== 'mo' || (m.loai !== 'nhac' && m.loai !== 'baocao')) return;
@@ -7252,7 +7694,8 @@ var HRCORE = (function () {
         var t = T('TepChat').filter(function (x) { return x.fileId === String((a && a.fileId) || ''); })[0];
         if (!t || t.hoiThoai !== c.h.id || t.nguoiTai !== s.username || t.msgId) err('Ảnh đính kèm không hợp lệ hoặc đã dùng – tải lại ảnh.');
         if (!/^image\//.test(t.mime)) err('"' + t.ten + '" không phải ảnh.');
-        return { t: t, goc: String(a.goc || ''), o: { fileId: t.fileId, ten: t.ten, mime: t.mime, w: num(a.w), h: num(a.h), moTa: String(a.moTa || '').slice(0, 120) } };
+        var o = { fileId: t.fileId, ten: t.ten, mime: t.mime, w: num(a.w), h: num(a.h), moTa: String(a.moTa || '').slice(0, 120) }; if (a.mh) o.mh = 1;   // v4.00: ảnh minh họa – chỉ đính kèm, không đọc
+        return { t: t, goc: String(a.goc || ''), o: o };
       });
     }
     function khoTepHL(c, s, ds) {
@@ -7265,7 +7708,7 @@ var HRCORE = (function () {
     function money0S(n) { return String(Math.round(num(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' đ'; }
     function khoThe(p) {      // ảnh chụp thẻ phiếu trong tin nhắn
       var dong = parseJSON(p.dong, []), anh = parseJSON(p.anh, []);
-      return { pk: p.id, so: p.soPhieu, loai: p.loai, ngay: p.ngay, soDong: dong.length, tong: dong.reduce(function (t, d) { return t + num(d.thanhTien); }, 0), dong: dong.slice(0, 4).map(function (d) { return [d.ten, d.sl, d.dv]; }), anh: anh.slice(0, 4), soAnh: anh.length };
+      return { pk: p.id, so: p.soPhieu, loai: p.loai, ngay: p.ngay, cho: p.trangThai === 'Chờ ghi nhận' ? 1 : p.trangThai === 'Cần nhập tay' ? 2 : 0, soDong: dong.length, tong: dong.reduce(function (t, d) { return t + num(d.thanhTien); }, 0), dong: dong.slice(0, 4).map(function (d) { return [d.ten, d.sl, d.dv]; }), anh: anh.slice(0, 4), soAnh: anh.length };
     }
     /* v3.75: SỬA / XÓA PHIẾU KHO – người lập, trưởng / phó nhóm, Quản trị, Giám đốc. Sửa: giữ số phiếu và loại phiếu, ghi lịch sử từng lần sửa
        (ai, lúc nào, thay đổi gì) vào phiếu + nhật ký hệ thống, báo vào nhóm, thẻ phiếu trong tin nhắn cập nhật theo. Xóa: bắt buộc lý do,
@@ -7310,7 +7753,7 @@ var HRCORE = (function () {
       if (anhGiu.some(function (a, i) { var o = anhCu.filter(function (z) { return z.fileId === a.fileId; })[0]; return o && String(o.moTa || '') !== String(a.moTa || ''); })) doi.push('Sửa mô tả ảnh');
       if (!doi.length) err('Phiếu chưa có thay đổi nào.');
       Object.keys(moi).forEach(function (k) { p[k] = moi[k]; });
-      p.dong = JSON.stringify(dong);
+      p.dong = JSON.stringify(dong); if (p.trangThai === 'Chờ ghi nhận' || p.trangThai === 'Cần nhập tay') p.trangThai = 'Đã lập';   // v3.98: nhập tay xong
       // v3.76: chứng từ gốc – giữ của ảnh / tệp còn lại, gắn của ảnh / tệp mới, chứng từ bị bỏ khỏi phiếu: đổi trạng thái (không xóa tệp)
       var giuG = {}; anhGiu.concat(tepGiu).forEach(function (x) { if (x.goc) giuG[x.goc] = 1; });
       var soCu = T('ChungTuGoc').filter(function (r) { return r.refId === p.id; }).length;
@@ -7329,6 +7772,39 @@ var HRCORE = (function () {
       logDoi(s, 'chat.khosua', p.soPhieu + ': ' + doi.slice(0, 6).join('; '), truoc, khoPub(p), ['lichSu', 'capNhat']);
       return { msg: m, phieu: khoPub(p), doi: doi };
     };
+    /* v3.98: GHI NHẬN SAU – phiếu gửi ngay (trạng thái "Chờ ghi nhận"): máy người lập gọi chat.khoai (không giữ khóa) rồi gửi kết quả vào đây;
+       máy đóng giữa chừng → lịch chạy 5 phút của máy chủ tự đọc (khoGhiNhanTuDong). Chỉ điền khi phiếu chưa có dòng vật tư (không ghi đè phần đã nhập tay). */
+    function khoGhiNhan(p, c, s, kq) {
+      if (p.trangThai !== 'Chờ ghi nhận') return { bo: p.trangThai };
+      kq = aiO(kq); var ds = khoDongAI(kq).filter(function (d) { return num(d.sl) > 0; }), dong = [];
+      if (ds.length) { try { dong = khoSach({ dong: ds }); } catch (e) { dong = []; } }
+      var truoc = khoPub(p);
+      if (!p.doiTac && kq.doiTac) p.doiTac = aiS(kq.doiTac, 200); if (!p.soCT && kq.soCT) p.soCT = aiS(kq.soCT, 80);
+      if (p.loai === 'xuat' && !p.hangMuc && kq.hangMuc) p.hangMuc = aiS(kq.hangMuc, 200);
+      p.dong = JSON.stringify(dong); p.trangThai = dong.length ? 'Đã lập' : 'Cần nhập tay'; p.capNhat = env.now();
+      var kt = aiDs(kq.canKiemTra, 10).map(function (x) { return aiS(x, 150); }).filter(Boolean);
+      var ls = parseJSON(p.lichSu, []); ls.push({ luc: env.now(), ai: 'Trợ lý AI', u: s.username, viec: 'AI ghi nhận', lyDo: dong.length ? 'AI đọc chứng từ – cần soát lại' : 'AI không đọc được bảng vật tư', doi: dong.slice(0, 20).map(function (d) { return 'Thêm: ' + d.ten + ' ' + String(d.sl).replace('.', ',') + (d.dv ? ' ' + d.dv : ''); }).concat(kt.map(function (x) { return 'Cần kiểm tra: ' + x; })) });
+      p.lichSu = JSON.stringify(ls.slice(-50)); D('PhieuKho');
+      var m = chatGhi(s, c.h.id, 'hethong', dong.length ? '🤖 AI đã ghi nhận ' + KHO_LOAI[p.loai].toLowerCase() + ' ' + p.soPhieu + ': ' + dong.length + ' dòng vật tư' + (kt.length ? ' (cần kiểm tra: ' + kt.slice(0, 2).join('; ') + ')' : '') + ' – ' + (p.hoTenLap || p.nguoiLap) + ' soát lại với chứng từ.'
+        : '🤖 AI chưa đọc được bảng vật tư của ' + p.soPhieu + ' – ' + (p.hoTenLap || p.nguoiLap) + ' mở phiếu, bấm "Sửa" để nhập tay.', { tep: JSON.stringify({ pkSua: p.id, the: khoThe(p) }) });
+      chatBao(chatMem(c.h.id).map(function (x) { return x.username; }));
+      logDoi(s, 'chat.khoghinhan', p.soPhieu + ': AI ghi nhận ' + dong.length + ' dòng', truoc, khoPub(p), ['lichSu', 'capNhat']);
+      return { msg: m, phieu: khoPub(p) };
+    }
+    H['chat.khoghinhan'] = function (req, s) { var q = khoQuyen(s, req.id, 'sửa'); return khoGhiNhan(q.p, q.c, s, req.kq); };
+    function khoGhiNhanTuDong() {                     // lịch chạy: phiếu chờ quá 3 phút (máy người lập đã đóng) – tối đa 2 phiếu mỗi lần
+      var han = new Date(new Date(String(env.now()).replace(' ', 'T')).getTime() - 3 * 60000), hanS = han.getFullYear() + '-' + ('0' + (han.getMonth() + 1)).slice(-2) + '-' + ('0' + han.getDate()).slice(-2) + ' ' + ('0' + han.getHours()).slice(-2) + ':' + ('0' + han.getMinutes()).slice(-2);
+      T('PhieuKho').filter(function (p) { return p.trangThai === 'Chờ ghi nhận' && String(p.taoLuc) <= hanS; }).slice(0, 2).forEach(function (p) {
+        try {
+          var u = T('Users').filter(function (x) { return x.username === p.nguoiLap; })[0]; if (!u) return;
+          var s = { username: u.username, hoTen: u.hoTen || u.username, role: u.role, maNV: u.maNV }, c = chatCan(s, p.hoiThoai);
+          var anh = parseJSON(p.anh, []).filter(function (a) { return /^image\//.test(a.mime || 'image/') && !a.mh; }).map(function (a) { return a.fileId; }).slice(0, 4);
+          var quet = parseJSON(p.tep, []).filter(function (t) { return /pdf/.test(t.mime || ''); }).map(function (t) { return t.fileId; }).slice(0, 3);
+          var kq = {}; if (env.ai && (anh.length || quet.length)) { try { kq = H['chat.khoai']({ ht: p.hoiThoai, fileIds: anh, quet: quet, loai: p.loai }, s); } catch (e) { kq = {}; } }
+          khoGhiNhan(p, c, s, kq);
+        } catch (e) { }
+      });
+    }
     H['chat.khoxoa'] = function (req, s) {
       var q = khoQuyen(s, req.id, 'xóa'), p = q.p, c = q.c;
       var ly = String(req.lyDo || '').trim().slice(0, 300); if (!ly) err('Ghi lý do xóa phiếu.');
@@ -7345,7 +7821,8 @@ var HRCORE = (function () {
       if (c.h.loai !== 'nhom') err('Phiếu kho chỉ lập trong nhóm (nhóm công trình / kho).');
       if (!KHO_LOAI[r.loai]) err('Chọn phiếu nhập hoặc phiếu xuất.');
       var ngay = parseD(r.ngay) ? r.ngay : ''; if (!ngay) err('Nhập ngày nhập / xuất.'); if (ngay > env.today()) err('Ngày nhập / xuất không được sau hôm nay.');
-      var dong = khoSach(r);
+      var choAI = !!req.choAI && !(Array.isArray(r.dong) && r.dong.some(function (d) { return d && String(d.ten || '').trim(); }));   // v3.98: gửi ngay, AI ghi nhận bảng vật tư sau
+      var dong = choAI ? [] : khoSach(r);
       var anh = khoAnhHL(c, s, req.anh);
       if (req.batBuocAnh && !anh.length && !req.dx) err('Cần ít nhất 1 ảnh (hàng hóa / biên bản / hóa đơn).');
       var tepK = khoTepHL(c, s, req.tep);     // v3.73: chứng từ PDF / Word / Excel
@@ -7360,14 +7837,16 @@ var HRCORE = (function () {
           else tinT.push({ fileId: t.fileId, ten: t.ten, mime: t.mime, kichThuoc: num(t.kichThuoc) });
         });
       }
+      if (choAI && !anh.length && !tepK.length && !tinA.length && !tinT.length) err('Gửi ngay cần ít nhất 1 ảnh / tệp chứng từ để AI ghi nhận.');
       var a = T('PhieuKho'), ky = ngay.slice(0, 7).replace('-', ''), tien = r.loai === 'nhap' ? 'PN' : 'PX', stt = a.filter(function (x) { return x.hoiThoai === c.h.id && x.loai === r.loai && String(x.soPhieu).indexOf(tien + '-' + ky + '-') === 0; }).length + 1;
       var p = { id: newId(), hoiThoai: c.h.id, soPhieu: tien + '-' + ky + '-' + ('00' + stt).slice(-3), loai: r.loai, ngay: ngay, kho: String(r.kho || c.h.ten || '').trim().slice(0, 150),
         doiTac: String(r.doiTac || '').trim().slice(0, 200), hangMuc: String(r.hangMuc || '').trim().slice(0, 200), nguoiGiaoNhan: String(r.nguoiGiaoNhan || '').trim().slice(0, 120), soCT: String(r.soCT || '').trim().slice(0, 80),
         dong: JSON.stringify(dong), anh: JSON.stringify(tinA.concat(anh.map(function (x) { return x.o; }))), tep: JSON.stringify(tinT.concat(tepK.map(function (x) { return x.o; }))), ghiChu: String(r.ghiChu || '').trim().slice(0, 1000),
-        nguoiLap: s.username, hoTenLap: s.hoTen || s.username, taoLuc: env.now(), trangThai: 'Đã lập', capNhat: env.now() };
+        nguoiLap: s.username, hoTenLap: s.hoTen || s.username, taoLuc: env.now(), trangThai: choAI ? 'Chờ ghi nhận' : 'Đã lập', capNhat: env.now() };
       var tong = dong.reduce(function (t, d) { return t + d.thanhTien; }, 0);
       var tom = KHO_LOAI[p.loai] + ' ' + p.soPhieu + ' – ' + dong.slice(0, 3).map(function (d) { return d.ten + ' ' + String(d.sl).replace('.', ',') + (d.dv ? ' ' + d.dv : ''); }).join('; ') + (dong.length > 3 ? '; +' + (dong.length - 3) + ' dòng' : '') + (anh.length ? ' · ' + anh.length + ' ảnh' : '');
-      var m = chatGhi(s, c.h.id, 'kho', tom, { tep: JSON.stringify({ pk: p.id, so: p.soPhieu, loai: p.loai, ngay: ngay, soDong: dong.length, tong: tong, dong: dong.slice(0, 4).map(function (d) { return [d.ten, d.sl, d.dv]; }), anh: tinA.concat(anh.map(function (x) { return x.o; })).slice(0, 4), soAnh: tinA.length + anh.length }) });
+      if (choAI) tom = KHO_LOAI[p.loai] + ' ' + p.soPhieu + ' – ⏳ AI đang ghi nhận vật tư từ ' + (anh.length + tinA.length ? (anh.length + tinA.length) + ' ảnh' : '') + (tepK.length + tinT.length ? (anh.length + tinA.length ? ', ' : '') + (tepK.length + tinT.length) + ' tệp' : '');
+      var m = chatGhi(s, c.h.id, 'kho', tom, { tep: JSON.stringify({ pk: p.id, so: p.soPhieu, loai: p.loai, ngay: ngay, cho: choAI ? 1 : 0, soDong: dong.length, tong: tong, dong: dong.slice(0, 4).map(function (d) { return [d.ten, d.sl, d.dv]; }), anh: tinA.concat(anh.map(function (x) { return x.o; })).slice(0, 4), soAnh: tinA.length + anh.length }) });
       p.msgId = m.id; a.push(p); D('PhieuKho');
       if (dx) { dx.trangThai = 'Đã lập'; dx.phieuId = p.id; dx.nguoiXuLy = s.username; dx.xuLyLuc = env.now(); D('KhoDeXuat');
         chatGhi(s, c.h.id, 'hethong', (s.hoTen || s.username) + ' đã lập ' + KHO_LOAI[p.loai].toLowerCase() + ' ' + p.soPhieu + ' từ đề xuất', { tep: JSON.stringify({ dxXong: dx.id, so: p.soPhieu, pk: p.id }) }); }
@@ -7465,6 +7944,24 @@ var HRCORE = (function () {
       chatBao(chatMem(c.h.id).map(function (u) { return u.username; }));
       log(s, 'chat.khodx', aiTenHT(c.h) + ': ' + ds.length + ' ảnh / tệp → đề xuất phiếu nhập ' + dong.length + ' dòng');
       return { dx: khoDXPub(x), msg: m };
+    };
+    /* v4.00: PHÂN LOẠI ẢNH KHO – chỉ ảnh CHỨNG TỪ có chữ (phiếu giao / nhập / xuất, biên bản, hóa đơn, bảng vật tư, thiết bị, dầu mỡ…) mới cho AI đọc;
+       ảnh minh họa (chụp hàng hóa, máy móc, hiện trường) chỉ đính kèm. Máy người dùng lọc nhanh theo điểm ảnh; ảnh chưa rõ → máy chủ nhận dạng chữ
+       (Google Drive OCR, có bộ nhớ) rồi xét từ khóa + số liệu. Không dùng AI để phân loại. */
+    function khoLoaiChu(t) {
+      t = String(t || ''); var sach = t.replace(/\s+/g, ' ').trim(); if (sach.length < 25) return 'minhhoa';
+      if (KHO_DX_RIENG.test(t) && !KHO_DX_GN.test(t)) return 'minhhoa';
+      var dongSo = t.split(/\n/).filter(function (l) { return /\d/.test(l) && /[A-Za-zÀ-ỹ]{2,}/.test(l); }).length;
+      return KHO_DX_GN.test(t) || (KHO_DX_VT.test(t) && dongSo >= 2) || dongSo >= 4 ? 'ct' : 'minhhoa';
+    }
+    H['chat.khoanhloai'] = function (req, s) {
+      chatCan(s, req.ht);
+      var data = String(req.data || ''); if (!data) err('Thiếu ảnh.'); if (data.length > 6e6) err('Ảnh quá lớn.');
+      var demo = !!env.lichTrongPoll || (typeof UrlFetchApp === 'undefined' && !env.ocrAnh);
+      if (demo) return { loai: khoLoaiChu(String(req.ten || '').replace(/[-_.]+/g, ' ') + '\n1 a\n2 b'), cach: 'tên tệp (bản dùng thử)' };
+      if (!env.ocrAnh) return { loai: 'ct', cach: 'không có OCR – mặc định đọc' };
+      var chu = ''; try { chu = lamSachChu(env.ocrAnh(data, req.mime || 'image/jpeg')); } catch (e) { return { loai: 'ct', cach: 'OCR lỗi – mặc định đọc' }; }
+      return { loai: khoLoaiChu(chu), soKyTu: chu.length, cach: 'OCR' };
     };
     H['chat.khodx.xem'] = function (req, s) {
       var x = T('KhoDeXuat').filter(function (r) { return r.id === req.id; })[0]; if (!x) err('Không tìm thấy đề xuất.');
@@ -9402,6 +9899,133 @@ var HRCORE = (function () {
       D('DanhGiaCN'); log(s, 'dgt.chay', pham + ' ' + k.tu + '→' + k.den + ': ' + ds.length + ' người');
       return { dot: dgtDotPub(d), ds: cn.filter(function (x) { return x.dotId === d.id; }).map(function (x) { return dgtCNPub(x, false); }) };
     };
+    /* ===== v4.05: BẢNG ĐÁNH GIÁ CBCNV THEO THÁNG / NĂM =====
+       1. Ý thức kỷ luật: ngày làm việc, nghỉ có phép, nghỉ không phép, đi trễ / số ngày đánh giá (bảng chấm công; chưa có thì chấm công GPS + đơn nghỉ).
+       2. Chế độ báo cáo: số tin nhắn liên quan công việc trên các nhóm (lọc tin xã giao) / số ngày đánh giá; số ngày có báo cáo.
+       3. Thi trắc nghiệm: số lần tham gia (bài đã nộp) / số tháng đánh giá.
+       4. Nhận xét định kỳ + xếp loại: người quản lý ghi (điểm gợi ý theo công thức cố định chỉ để tham khảo; không dùng AI). */
+    var DGNV_XL = ['Xuất sắc', 'Tốt', 'Khá', 'Đạt', 'Cần cải thiện'];
+    var DGNV_XG = /^((ok+|oke|okie|okay|vâng|vang|dạ|da|ạ|ừ|uh|ừm|được|duoc|được rồi|rồi|roi|em cảm ơn|cảm ơn|cám ơn|cam on|thanks?|thank you|tks|chào|chao|xin chào|hi|hello|alo|good( morning)?|ngủ ngon|chúc .{0,30}|hihi|haha|hehe|nhận|đã nhận|=+\)+|:\)+)[\s!.?,…]*((anh|chị|em|ạ|a|c|e|nhé|nha|nhá|bạn|mọi người|cả nhà|sếp|ad|ak|ah)[\s!.?,…]*)*|[\s\p{Emoji}\p{P}]*)[\s!.?,…\p{Emoji}]*$/iu;
+    function dgnvTinCV(m) {
+      if (!m || m.thuHoi || !LT_TT[m.loai]) return false;
+      if (m.loai !== 'text') return true;                                    // ảnh, tệp, báo cáo, bình chọn, nhắc việc
+      var t = String(m.noiDung || '').replace(/\s+/g, ' ').trim();
+      if (t.length < 8) return false;
+      try { if (DGNV_XG.test(t)) return false; } catch (e) { }
+      return true;
+    }
+    function dgnvThangDs(nam) { var a = []; for (var i = 1; i <= 12; i++) a.push(nam + '-' + (i < 10 ? '0' : '') + i); return a; }
+    function dgnvTin(tu, den) {                 // { username: { 'yyyy-mm': { soTin, ngay: {d:1} } } } – chỉ nhóm, chỉ tin liên quan công việc
+      var out = {}, all = null; try { all = env.chat.before(env.chat.last() + 1, env.chat.last()); } catch (e) { all = []; }
+      var nhom = {}; T('HoiThoai').forEach(function (h) { if (h.loai === 'nhom') nhom[h.id] = 1; });
+      (all || []).forEach(function (m) {
+        if (!nhom[m.hoiThoai] || m.loai === 'thuhoi' || m.loai === 'camxuc') return;
+        var d = String(m.thoiGian).slice(0, 10); if (d < tu || d > den) return;
+        if (!dgnvTinCV({ loai: m.loai, noiDung: m.noiDung, thuHoi: false })) return;
+        var k = d.slice(0, 7), u = out[m.username] = out[m.username] || {}, o = u[k] = u[k] || { soTin: 0, ngay: {} }; o.soTin++; o.ngay[d] = 1;
+      });
+      var th = {}; (all || []).forEach(function (m) { if (m.loai === 'thuhoi') th[m.traLoi] = 1; });
+      if (Object.keys(th).length) (all || []).forEach(function (m) { if (!th[m.id] || !nhom[m.hoiThoai]) return; var d = String(m.thoiGian).slice(0, 10), u = out[m.username], o = u && u[d.slice(0, 7)]; if (o && dgnvTinCV({ loai: m.loai, noiDung: m.noiDung })) o.soTin = Math.max(0, o.soTin - 1); });
+      return out;
+    }
+    function dgnvTinh(n, nam, ctx) {
+      var cfg = ctx.cfg, hom = ctx.hom, homQua = addDays(hom, -1), u = ctx.users[n.maNV] || {}, tin = ctx.tin[u.username] || {};
+      var vaoNV = n.ngayVao || '', raNV = n.trangThai === 'Đã nghỉ việc' && n.ngayNghi ? addDays(n.ngayNghi, -1) : '';
+      var thang = dgnvThangDs(nam).map(function (ky) {
+        var a = ky + '-01', b = kyEnd(ky), tu = vaoNV && vaoNV > a ? vaoNV : a, den = b; if (raNV && raNV < den) den = raNV; if (homQua < den) den = homQua;
+        var o = { ky: ky, coDG: tu <= den };
+        if (!o.coDG) return o;
+        var lv = []; for (var d = tu, g = 0; d <= den && g < 40; d = addDays(d, 1), g++) if (!laNgayNghiLe(d, cfg)) lv.push(d);
+        o.ngayDG = lv.length; if (!lv.length) { o.coDG = false; return o; }
+        // 1. kỷ luật
+        var cc = ctx.cc[n.maNV + '|' + ky], kl = { nguon: '', ngayLV: null, coPhep: null, khongPhep: null, diTre: null };
+        var gps = (ctx.gps[n.maNV] || []).filter(function (r) { return r.ngay >= tu && r.ngay <= den; });
+        if (gps.length) { var tre = 0; gps.forEach(function (r) { if (r.trangThai === 'Hợp lệ' && r.loai === 'vao' && num(r.tre) > 0) tre++; }); kl.diTre = tre; }
+        if (cc && (num(cc.ngayCong) || cc.chiTietNgay)) {
+          var th = cc.chiTietNgay ? tongHopNgay(parseJSON(cc.chiTietNgay, {}), ky, cfg) : null, kp = th ? num(th.kp) : 0;
+          var lam = th ? num(th.ngayCong) : num(cc.ngayCong), hl = th ? num(th.nghiHuongLuong) : num(cc.nghiHuongLuong), om = th ? num(th.nghiOm) : num(cc.nghiOm), kln = th ? num(th.nghiKhongLuong) : num(cc.nghiKhongLuong);
+          kl = { nguon: 'Bảng chấm công', ngayLV: lam, coPhep: Math.round((hl + om + Math.max(0, kln - kp)) * 10) / 10, khongPhep: kp, diTre: kl.diTre };
+        } else if (gps.length) {
+          var coCong = {}; gps.forEach(function (r) { if (r.trangThai === 'Hợp lệ') coCong[r.ngay] = 1; });
+          var nghi = {}; (ctx.don[n.maNV] || []).forEach(function (x) { for (var d2 = x.tuNgay, k = 0; d2 <= x.denNgay && k < 60; d2 = addDays(d2, 1), k++) nghi[d2] = x.buoi && x.buoi !== 'Cả ngày' && x.tuNgay === x.denNgay ? 0.5 : 1; });
+          var ct = {}; (ctx.ct[n.maNV] || []).forEach(function (x) { for (var d3 = x.tuNgay, k2 = 0; d3 <= x.denNgay && k2 < 60; d3 = addDays(d3, 1), k2++) ct[d3] = 1; });
+          var lamG = lv.filter(function (x) { return coCong[x] || ct[x]; }).length, cp = lv.reduce(function (s2, x) { return s2 + (coCong[x] || ct[x] ? 0 : nghi[x] || 0); }, 0);
+          var phu = lv.filter(function (x) { return coCong[x] || ct[x] || nghi[x]; }).length;
+          if (phu >= lv.length * 0.5) kl = { nguon: 'Chấm công GPS + đơn nghỉ', ngayLV: lamG, coPhep: cp, khongPhep: lv.filter(function (x) { return !coCong[x] && !ct[x] && !nghi[x]; }).length, diTre: kl.diTre };
+          else kl.ghiChu = 'Chấm công GPS chưa đủ (' + phu + '/' + lv.length + ' ngày) – chưa đánh giá kỷ luật';   // chưa dùng GPS thường xuyên: không suy ra vắng không đơn
+        }
+        o.kl = kl;
+        // 2. báo cáo trên nhóm
+        var t = tin[ky] || { soTin: 0, ngay: {} }, ngTin = Object.keys(t.ngay).filter(function (d) { return d >= tu && d <= den; }).length;
+        o.bc = u.username ? { soTin: t.soTin, soNgayCoTin: ngTin, tinNgay: Math.round(t.soTin / lv.length * 10) / 10, tyLeNgay: Math.round(Math.min(1, ngTin / Math.max(1, kl.ngayLV != null ? kl.ngayLV : lv.length)) * 100) } : null;
+        // 3. thi trắc nghiệm
+        var bt = (ctx.test[n.maNV] || []).filter(function (r) { return String(r.nopLuc).slice(0, 7) === ky; });
+        o.tn = { soLan: bt.length, diemTB: bt.length ? Math.round(bt.reduce(function (s2, r) { return s2 + num(r.diem); }, 0) / bt.length * 10) / 10 : null, coKy: !!ctx.ky[ky] };
+        // điểm gợi ý (công thức cố định)
+        var dKL = kl.ngayLV != null ? dgtKep(100 * Math.min(1, kl.ngayLV / Math.max(1, lv.length - (kl.coPhep || 0))) - 10 * (kl.khongPhep || 0) - (kl.diTre || 0)) : null;
+        var dBC = o.bc ? o.bc.tyLeNgay : null, dTN = o.tn.soLan ? 100 : o.tn.coKy && ky < hom.slice(0, 7) ? 0 : null;   // tháng đang diễn ra: chưa thi chưa trừ
+        var w = [[dKL, 50], [dBC, 30], [dTN, 20]].filter(function (x) { return x[0] != null; }), tw = w.reduce(function (s2, x) { return s2 + x[1]; }, 0);
+        o.coDuLieu = !!(kl.nguon || (o.bc && o.bc.soTin) || o.tn.soLan);
+        if (!o.coDuLieu) { dKL = dBC = dTN = null; }
+        o.diem = { kl: dKL, bc: dBC, tn: dTN, tong: w.length >= 2 ? Math.round(w.reduce(function (s2, x) { return s2 + x[0] * x[1]; }, 0) / tw) : null };
+        o.diem.xepLoai = dgnvXL(o.diem.tong);
+        return o;
+      });
+      var co = thang.filter(function (x) { return x.coDG && x.coDuLieu; }), sum = function (f) { return co.reduce(function (s2, x) { var v = f(x); return s2 + (v == null ? 0 : v); }, 0); };
+      var tong = { soThangDG: co.length, ngayDG: sum(function (x) { return x.ngayDG; }), ngayDGKL: sum(function (x) { return x.kl && x.kl.nguon ? x.ngayDG : 0; }), ngayLV: sum(function (x) { return x.kl && x.kl.ngayLV; }), coPhep: sum(function (x) { return x.kl && x.kl.coPhep; }), khongPhep: sum(function (x) { return x.kl && x.kl.khongPhep; }), diTre: sum(function (x) { return x.kl && x.kl.diTre; }),
+        soTin: sum(function (x) { return x.bc && x.bc.soTin; }), soNgayCoTin: sum(function (x) { return x.bc && x.bc.soNgayCoTin; }), soLanThi: sum(function (x) { return x.tn.soLan; }), soThangThi: co.filter(function (x) { return x.tn.soLan > 0; }).length, soThangCoKy: co.filter(function (x) { return x.tn.coKy; }).length };
+      tong.tinNgay = tong.ngayDG ? Math.round(tong.soTin / tong.ngayDG * 10) / 10 : 0;
+      var cd = co.filter(function (x) { return x.diem.tong != null; }); tong.diemTB = cd.length ? Math.round(cd.reduce(function (s2, x) { return s2 + x.diem.tong; }, 0) / cd.length) : null; tong.xepLoaiGoiY = dgnvXL(tong.diemTB);
+      return { thang: thang, tong: tong };
+    }
+    function dgnvXL(d) { return d == null ? '' : d >= 95 ? 'Xuất sắc' : d >= 85 ? 'Tốt' : d >= 70 ? 'Khá' : d >= 55 ? 'Đạt' : 'Cần cải thiện'; }
+    function dgnvCtx(nam, maNVs) {
+      var tu = nam + '-01-01', den = nam + '-12-31', set = {}; maNVs.forEach(function (m) { set[m] = 1; });
+      var ctx = { cfg: getCfg(), hom: env.today(), users: {}, cc: {}, gps: {}, don: {}, ct: {}, test: {}, ky: {}, tin: dgnvTin(tu, den) };
+      T('Users').forEach(function (u) { if (u.maNV && set[u.maNV] && u.active !== 'Không') ctx.users[u.maNV] = u; });
+      T('ChamCong').forEach(function (c) { if (set[c.maNV] && String(c.ky).slice(0, 4) === nam) ctx.cc[c.maNV + '|' + c.ky] = c; });
+      T('ChamCongGPS').forEach(function (r) { if (set[r.maNV] && r.ngay >= tu && r.ngay <= den) (ctx.gps[r.maNV] = ctx.gps[r.maNV] || []).push(r); });
+      T('NghiPhep').forEach(function (o) { if (set[o.maNV] && o.trangThai === 'Đã duyệt' && o.tuNgay <= den && o.denNgay >= tu) (ctx.don[o.maNV] = ctx.don[o.maNV] || []).push(o); });
+      T('CongTac').forEach(function (c) { if (set[c.maNV] && c.trangThai === 'Đã duyệt' && c.tuNgay <= den && c.denNgay >= tu) (ctx.ct[c.maNV] = ctx.ct[c.maNV] || []).push(c); });
+      T('NLTest').forEach(function (r) { if (set[r.maNV] && r.nopLuc && String(r.nopLuc).slice(0, 4) === nam) (ctx.test[r.maNV] = ctx.test[r.maNV] || []).push(r); });
+      T('NLKy').forEach(function (k) { if (String(k.dot).slice(0, 4) === nam) ctx.ky[k.dot] = 1; });
+      return ctx;
+    }
+    function dgnvPub(r, nv) { return r ? { id: r.id, ky: r.ky, nhanXet: r.nhanXet, xepLoai: r.xepLoai, diemGoiY: r.diemGoiY === '' ? null : num(r.diemGoiY), nguoi: r.nguoi, luc: r.luc, congBo: r.congBo === 'Có', nvPhanHoi: nv === false ? undefined : r.nvPhanHoi, phLuc: r.phLuc } : null; }
+    H['dgnv.bang'] = function (req, s) {            // bảng 12 tháng + cả năm của 1 người (quản lý xem mọi người; CBCNV xem của mình)
+      var ma = String(req.maNV || s.maNV || '').toUpperCase(), ql = can(s, 'danhgia'); if (!ql && ma !== s.maNV) err('Bạn chỉ xem được bảng đánh giá của chính mình.');
+      var n = findNV(ma); if (!n) err('Không tìm thấy CBCNV.');
+      var nam = /^\d{4}$/.test(String(req.nam)) ? String(req.nam) : env.today().slice(0, 4), kq = dgnvTinh(n, nam, dgnvCtx(nam, [ma]));
+      var dg = {}; T('DanhGiaThang').forEach(function (r) { if (r.maNV === ma && String(r.ky).slice(0, 4) === nam && (ql || r.congBo === 'Có')) dg[r.ky] = dgnvPub(r); });
+      kq.thang.forEach(function (t) { t.dg = dg[t.ky] || null; }); kq.dgNam = dg[nam] || null;
+      return { maNV: ma, hoTen: n.hoTen, chucVu: n.chucVu || '', boPhan: n.phongBan || '', nam: nam, ql: ql, thang: kq.thang, tong: kq.tong, dgNam: kq.dgNam };
+    };
+    H['dgnv.thang'] = function (req, s) {           // cả bộ phận / công ty trong 1 tháng (hoặc cả năm) – để quản lý nhận xét, xếp loại hàng loạt
+      need(s, 'danhgia');
+      var ky = String(req.ky || ''), nam = ky.slice(0, 4); if (!/^\d{4}(-\d{2})?$/.test(ky)) err('Kỳ không hợp lệ.');
+      var bp = String(req.boPhan || ''), nvs = T('NhanVien').filter(function (n) { return (!bp || n.phongBan === bp) && (n.trangThai !== 'Đã nghỉ việc' || (n.ngayNghi && n.ngayNghi > nam + '-01-01')) && (!n.ngayVao || n.ngayVao <= (ky.length === 4 ? nam + '-12-31' : kyEnd(ky))); });
+      var ctx = dgnvCtx(nam, nvs.map(function (n) { return n.maNV; })), dg = {};
+      T('DanhGiaThang').forEach(function (r) { if (r.ky === ky) dg[r.maNV] = dgnvPub(r); });
+      return { ky: ky, ds: nvs.map(function (n) { var k = dgnvTinh(n, nam, ctx), t = ky.length === 4 ? null : k.thang.filter(function (x) { return x.ky === ky; })[0];
+        return { maNV: n.maNV, hoTen: n.hoTen, boPhan: n.phongBan || '', chucVu: n.chucVu || '', t: t, tong: ky.length === 4 ? k.tong : null, dg: dg[n.maNV] || null }; }).filter(function (x) { return ky.length === 4 ? x.tong.soThangDG : x.t && x.t.coDG; }) };
+    };
+    H['dgnv.luu'] = function (req, s) {             // người quản lý ghi nhận xét + xếp loại (tháng: yyyy-mm, cả năm: yyyy)
+      need(s, 'danhgia');
+      var ky = String(req.ky || ''), ma = String(req.maNV || '').toUpperCase(); if (!/^\d{4}(-\d{2})?$/.test(ky)) err('Kỳ không hợp lệ.'); var n = findNV(ma); if (!n) err('Không tìm thấy CBCNV.');
+      var xl = String(req.xepLoai || ''); if (xl && DGNV_XL.indexOf(xl) < 0) err('Xếp loại không hợp lệ.');
+      var nx = String(req.nhanXet || '').trim().slice(0, 3000); if (!nx && !xl) err('Nhập nhận xét hoặc chọn xếp loại.');
+      var a = T('DanhGiaThang'), r = a.filter(function (x) { return x.maNV === ma && x.ky === ky; })[0], now = env.now();
+      if (!r) { r = { id: newId(), maNV: ma, ky: ky, nvPhanHoi: '', phLuc: '' }; a.push(r); }
+      r.nhanXet = nx; r.xepLoai = xl; r.diemGoiY = req.diemGoiY == null || req.diemGoiY === '' ? '' : num(req.diemGoiY); r.chiSo = JSON.stringify(req.chiSo || {}).slice(0, 4000);
+      r.nguoi = s.hoTen || s.username; r.luc = now; r.congBo = req.congBo ? 'Có' : '';
+      D('DanhGiaThang'); log(s, 'dgnv.luu', ma + ' ' + ky + ' ' + xl + (r.congBo ? ' (công bố)' : ''));
+      if (r.congBo) { var u = userCuaNV(ma); if (u) bao([u.username], { loai: 'danhgia', t: 'Nhận xét đánh giá ' + (ky.length === 4 ? 'năm ' + ky : 'tháng ' + ky.slice(5) + '/' + ky.slice(0, 4)), b: xl ? 'Xếp loại: ' + xl : 'Đã có nhận xét mới', mo: '#v=dgnv' }); }
+      return dgnvPub(r);
+    };
+    H['dgnv.phanhoi'] = function (req, s) {         // CBCNV phản hồi nhận xét đã công bố
+      var r = T('DanhGiaThang').filter(function (x) { return x.id === req.id && x.maNV === s.maNV && x.congBo === 'Có'; })[0]; if (!r) err('Không tìm thấy nhận xét của bạn.');
+      r.nvPhanHoi = String(req.noiDung || '').trim().slice(0, 1500); r.phLuc = env.now(); D('DanhGiaThang'); log(s, 'dgnv.phanhoi', r.ky); return dgnvPub(r);
+    };
     H['dgt.ds'] = function (req, s) {
       dgtQuyen(s);
       var dots = T('DanhGiaTH').slice().sort(function (a, b) { return a.taoLuc < b.taoLuc ? 1 : -1; }).slice(0, 60).map(dgtDotPub);
@@ -10252,7 +10876,12 @@ var HRCORE = (function () {
        Không nhận dạng được (ảnh HEIC/WEBP, ảnh quá mờ…) thì ảnh gửi thẳng cho AI đọc như trước. */
     var OCR_IMG = /^image\/(jpeg|jpg|png|gif|bmp)$/i, OCR_TOI_THIEU = 40;
     function lamSachChu(t) { return String(t || '').replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); }
-    function ocrDrive(fileId) {                       // trả chữ nhận dạng; lỗi → ''
+    function ocrDrive(fileId) {                       // trả chữ nhận dạng; lỗi → ''  (v3.99: bộ nhớ đọc theo mã tệp / nội dung tệp)
+      var kF = 'ocrF_' + fileId, fh = bnLay('fh_' + fileId), c = bnLay(kF) || (fh ? bnLay('ocrA_' + fh) : null); if (c != null) return c;
+      var x = ocrDrive0(fileId); if (x) { bnCat(kF, x); if (fh) bnCat('ocrA_' + fh, x); }
+      return x;
+    }
+    function ocrDrive0(fileId) {
       if (env.ocr) return env.ocr(fileId);
       var r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '/copy?supportsAllDrives=true&ocrLanguage=vi', {
         method: 'post', contentType: 'application/json', muteHttpExceptions: true,
@@ -12726,7 +13355,7 @@ var HRCORE = (function () {
       return { them: them, loi: loi.slice(0, 50), soLoi: loi.length };
     };
 
-    var READ_ONLY = ['nl.xem', 'nl.ds', 'nl.ai', 'nl.xh.nv', 'nl.ky.ds', 'chat.khoai', 'chat.bcai', 'ctg.kiem', 'ctg.tai', 'ctg.ds', 'bl.kiemtra', 'bot.kiem', 'tl.ocrxem', 'chat.anh', 'chat.khods', 'kho.tonghop', 'chat.khoxem', 'login', 'load', 'dl.cu', 'tl.get', 'tl.thumuc', 'nv.cccdai', 'cv.ds', 'cv.get', 'cv.ai', 'cv.tn', 'dx.ds', 'dx.tepget',
+    var READ_ONLY = ['dgnv.bang', 'dgnv.thang', 'chat.khoanhloai', 'ky.ds', 'ky.tep', 'nl.xem', 'nl.ds', 'nl.ai', 'nl.xh.nv', 'nl.ky.ds', 'chat.khoai', 'chat.bcai', 'ctg.kiem', 'ctg.tai', 'ctg.ds', 'bl.kiemtra', 'bot.kiem', 'tl.ocrxem', 'chat.anh', 'chat.khods', 'kho.tonghop', 'chat.khoxem', 'login', 'load', 'dl.cu', 'tl.get', 'tl.thumuc', 'nv.cccdai', 'cv.ds', 'cv.get', 'cv.ai', 'cv.tn', 'dx.ds', 'dx.tepget',
       'ping', 'log.list', 'cv.ocr', 'chat.init', 'chat.poll', 'chat.history', 'chat.file', 'chat.files',
       'ai.nhom', 'ai.thu', 'ai.models', 'ai.phantich', 'ai.taifile', 'gps.cuatoi', 'gps.ds', 'gps.anh', 'gps.tonghop', 'gps.ct.ds', 'ai.ds', 'ai.xem', 'ai.tep', 'ai.tepluu', 'ai.doctep', 'chat.nhatky', 'push.cuatoi', 'push.trangthai', 'cckt.ds', 'cckt.ai', 'vitri.ds', 'dgt.ds', 'dgt.xem', 'dgt.ai', 'dgt.cuatoi', 'bot.ds', 'bot.hoi', 'bot.nhatky'];   // phân tích AI chạy lâu: không giữ khóa ghi (chỉ ghi Drive, bộ nhớ đệm)
 
@@ -12767,7 +13396,7 @@ var HRCORE = (function () {
     num: num, addMonths: addMonths, addDays: addDays, kyEnd: kyEnd, validKy: validKy, congChuanTruCN: congChuanTruCN,
     mergeCfg: mergeCfg, parseJSON: parseJSON, thueLuyTien: thueLuyTien, tinhPhieuLuong: tinhPhieuLuong,
     luongTaiKy: luongTaiKy, mucHuong: mucHuong, nvTaiKy: nvTaiKy, mhNguon: mhNguon, MH_KHOA: MH_KHOA, MH_LUONG: MH_LUONG, hanNangBac: hanNangBac, dangLamTrongKy: dangLamTrongKy, ngoaiHD: ngoaiHD, QT_CHAM_DUT: QT_CHAM_DUT, laVangLai: laVangLai,
-    congTyNV: congTyNV, congTyBL: congTyBL, tenCTV: tenCTV, nhanCTV: nhanCTV, dsCTV: dsCTV, tkCongTy: tkCongTy, chuanCTV: chuanCTV,
+    congTyNV: congTyNV, hdKiemPhapLy: hdKiemPhapLy, msKiem: msKiem, msTrung: msTrung, msChuanDong: msChuanDong, MS_TRUONG: MS_TRUONG, TT_SO_BHXH: TT_SO_BHXH, bhtgTao: bhtgTao, bhtgTong: bhtgTong, kyLui: kyLui, bcldTao: bcldTao, bcldTong: bcldTong, bcldViTri: bcldViTri, BCLD_VT: BCLD_VT, dfmtVN: dfmtVN, congTyBL: congTyBL, tenCTV: tenCTV, nhanCTV: nhanCTV, dsCTV: dsCTV, tkCongTy: tkCongTy, chuanCTV: chuanCTV,
     cfgTheoKy: cfgTheoKy, mocCuaKy: mocCuaKy, MOC_LUAT_MD: MOC_LUAT_MD, BIEU_THUE: BIEU_THUE, OT_CACH: OT_CACH, loaiOT: loaiOT, cleanOT: cleanOT, tongHopOT: tongHopOT, apGioOT: apGioOT, cleanAn: cleanAn, soBuaCC: soBuaCC, ocrTach: ocrTach, OCR_TRUONG: OCR_TRUONG, OCR_TL: OCR_TL, ocrQT: ocrQT, QT_PHU: QT_PHU, b64Utf8: b64Utf8, HT_HD: HT_HD, HD_KHONG_BH: HD_KHONG_BH, LY_DO_HD_KBH: LY_DO_HD_KBH, hdDs: hdDs, hdTatCa: hdTatCa, hdTaiNgay: hdTaiNgay, hdDoanKy: hdDoanKy, apHD: apHD, hdMoTa: hdMoTa, hdCoBH: hdCoBH, hdDuoi3Thang: hdDuoi3Thang, hdCanhBao: hdCanhBao, tinhNhieuDoan: tinhNhieuDoan, MOC_BH: MOC_BH, HD_VANGLAI: HD_VANGLAI, mienAnCa: mienAnCa, mucMienAnCa: mucMienAnCa, ANCA_BUA: ANCA_BUA,
     TRUONG_HOP: TRUONG_HOP, TH_KHAC: TH_KHAC, truongHopNV: truongHopNV, ttThue: ttThue, chuanTT: chuanTT, TT_CACH: TT_CACH, quyetToanNam: quyetToanNam,
     HUU_TT: HUU_TT, HUU_XM: HUU_XM, HUU_PA: HUU_PA, HS_HUU: HS_HUU, huuTaiKy: huuTaiKy, traThemBH: traThemBH, chiTietLuyTien: chiTietLuyTien, calculateRetireePIT: calculateRetireePIT, evaluateRetireeTaxAuthorization: evaluateRetireeTaxAuthorization, phanTichHuuTri: phanTichHuuTri, ghiChuHuuTri: ghiChuHuuTri, huuChuaXacMinh: huuChuaXacMinh, tinhPhieuLuongGoc: tinhPhieuLuongGoc,
