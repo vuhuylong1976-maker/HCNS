@@ -1039,7 +1039,7 @@ function pushSau_(ds) {
 var HRCORE = (function () {
   'use strict';
 
-  var VERSION = '4.05';
+  var VERSION = '4.06';
 
   /* Chức danh (vai trò) của tài khoản. Mỗi tài khoản (trừ Quản trị) gắn với 1 hồ sơ CBCNV và 1 bộ phận. */
   var ROLES = {
@@ -1161,7 +1161,7 @@ var HRCORE = (function () {
      đơn nghỉ của tôi) không thuộc phân hệ nào – luôn giữ (Điều 95 BLLĐ). Phê duyệt theo quy trình vẫn cần là người duyệt của bước. */
   var PQU_MUC = { toan: 'Toàn quyền', sua: 'Sửa', duyet: 'Phê duyệt', doc: 'Chỉ đọc', an: 'Ẩn' };
   var PQU_PH = [
-    { id: 'hoso', ten: 'Hồ sơ CBCNV, phòng ban – công trình, quá trình công tác', v: ['dash', 'nv', 'bp', 'qt'], k: { doc: ['view_all', 'tailieu'], sua: ['edit_nv'], duyet: ['duyetThue'] },
+    { id: 'hoso', ten: 'Hồ sơ CBCNV, phòng ban – công trình, quá trình công tác', v: ['dash', 'nv', 'bp', 'qt', 'hsin'], k: { doc: ['view_all', 'tailieu'], sua: ['edit_nv'], duyet: ['duyetThue'] },
       a: { doc: ['tl.get', 'tl.thumuc', 'tl.ocrxem', 'dl.cu'], sua: ['nv.save', 'nv.maso', 'nv.delete', 'nv.import', 'nv.cccdai', 'nv.cccdluu', 'nv.thue', 'nv.hsthue', 'bp.save', 'bp.dieudong', 'qt.save', 'qt.delete', 'tl.upload', 'tl.update', 'tl.delete', 'tl.ocr', 'tl.ocrluu', 'hd.save', 'hd.huy', 'hd.tep', 'hdk.save', 'hdk.hoso', 'ctv.save', 'mauhd.luu', 'mauhd.xoa', 'hst.save', 'hst.delete'], duyet: ['hst.duyet', 'mauhd.duyet', 'nv.huuxm'] } },
     { id: 'luong', ten: 'Chấm công & Tính lương, Báo cáo lương', v: ['luong', 'bc'], k: { doc: ['view_all'], sua: ['payroll'], duyet: ['payroll_approve'] },
       a: { doc: ['bl.kiemtra'], sua: ['cc.save', 'bl.calc', 'bl.tamtinh', 'congthuc.capnhatot', 'congthuc.capnhatanca', 'ky.move'] } },
@@ -9904,7 +9904,7 @@ var HRCORE = (function () {
        2. Chế độ báo cáo: số tin nhắn liên quan công việc trên các nhóm (lọc tin xã giao) / số ngày đánh giá; số ngày có báo cáo.
        3. Thi trắc nghiệm: số lần tham gia (bài đã nộp) / số tháng đánh giá.
        4. Nhận xét định kỳ + xếp loại: người quản lý ghi (điểm gợi ý theo công thức cố định chỉ để tham khảo; không dùng AI). */
-    var DGNV_XL = ['Xuất sắc', 'Tốt', 'Khá', 'Đạt', 'Cần cải thiện'];
+    var DGNV_XL = ['Xuất sắc', 'Tốt', 'Khá', 'Đạt', 'Chưa hoàn thành công việc'];   // v4.06: mức thấp nhất (trước: 'Cần cải thiện')
     var DGNV_XG = /^((ok+|oke|okie|okay|vâng|vang|dạ|da|ạ|ừ|uh|ừm|được|duoc|được rồi|rồi|roi|em cảm ơn|cảm ơn|cám ơn|cam on|thanks?|thank you|tks|chào|chao|xin chào|hi|hello|alo|good( morning)?|ngủ ngon|chúc .{0,30}|hihi|haha|hehe|nhận|đã nhận|=+\)+|:\)+)[\s!.?,…]*((anh|chị|em|ạ|a|c|e|nhé|nha|nhá|bạn|mọi người|cả nhà|sếp|ad|ak|ah)[\s!.?,…]*)*|[\s\p{Emoji}\p{P}]*)[\s!.?,…\p{Emoji}]*$/iu;
     function dgnvTinCV(m) {
       if (!m || m.thuHoi || !LT_TT[m.loai]) return false;
@@ -9978,7 +9978,7 @@ var HRCORE = (function () {
       var cd = co.filter(function (x) { return x.diem.tong != null; }); tong.diemTB = cd.length ? Math.round(cd.reduce(function (s2, x) { return s2 + x.diem.tong; }, 0) / cd.length) : null; tong.xepLoaiGoiY = dgnvXL(tong.diemTB);
       return { thang: thang, tong: tong };
     }
-    function dgnvXL(d) { return d == null ? '' : d >= 95 ? 'Xuất sắc' : d >= 85 ? 'Tốt' : d >= 70 ? 'Khá' : d >= 55 ? 'Đạt' : 'Cần cải thiện'; }
+    function dgnvXL(d) { return d == null ? '' : d >= 95 ? 'Xuất sắc' : d >= 85 ? 'Tốt' : d >= 70 ? 'Khá' : d >= 55 ? 'Đạt' : 'Chưa hoàn thành công việc'; }
     function dgnvCtx(nam, maNVs) {
       var tu = nam + '-01-01', den = nam + '-12-31', set = {}; maNVs.forEach(function (m) { set[m] = 1; });
       var ctx = { cfg: getCfg(), hom: env.today(), users: {}, cc: {}, gps: {}, don: {}, ct: {}, test: {}, ky: {}, tin: dgnvTin(tu, den) };
@@ -9991,7 +9991,7 @@ var HRCORE = (function () {
       T('NLKy').forEach(function (k) { if (String(k.dot).slice(0, 4) === nam) ctx.ky[k.dot] = 1; });
       return ctx;
     }
-    function dgnvPub(r, nv) { return r ? { id: r.id, ky: r.ky, nhanXet: r.nhanXet, xepLoai: r.xepLoai, diemGoiY: r.diemGoiY === '' ? null : num(r.diemGoiY), nguoi: r.nguoi, luc: r.luc, congBo: r.congBo === 'Có', nvPhanHoi: nv === false ? undefined : r.nvPhanHoi, phLuc: r.phLuc } : null; }
+    function dgnvPub(r, nv) { return r ? { id: r.id, ky: r.ky, nhanXet: r.nhanXet, xepLoai: r.xepLoai === 'Cần cải thiện' ? 'Chưa hoàn thành công việc' : r.xepLoai, diemGoiY: r.diemGoiY === '' ? null : num(r.diemGoiY), nguoi: r.nguoi, luc: r.luc, congBo: r.congBo === 'Có', nvPhanHoi: nv === false ? undefined : r.nvPhanHoi, phLuc: r.phLuc } : null; }
     H['dgnv.bang'] = function (req, s) {            // bảng 12 tháng + cả năm của 1 người (quản lý xem mọi người; CBCNV xem của mình)
       var ma = String(req.maNV || s.maNV || '').toUpperCase(), ql = can(s, 'danhgia'); if (!ql && ma !== s.maNV) err('Bạn chỉ xem được bảng đánh giá của chính mình.');
       var n = findNV(ma); if (!n) err('Không tìm thấy CBCNV.');
@@ -10012,7 +10012,7 @@ var HRCORE = (function () {
     H['dgnv.luu'] = function (req, s) {             // người quản lý ghi nhận xét + xếp loại (tháng: yyyy-mm, cả năm: yyyy)
       need(s, 'danhgia');
       var ky = String(req.ky || ''), ma = String(req.maNV || '').toUpperCase(); if (!/^\d{4}(-\d{2})?$/.test(ky)) err('Kỳ không hợp lệ.'); var n = findNV(ma); if (!n) err('Không tìm thấy CBCNV.');
-      var xl = String(req.xepLoai || ''); if (xl && DGNV_XL.indexOf(xl) < 0) err('Xếp loại không hợp lệ.');
+      var xl = String(req.xepLoai || ''); if (xl === 'Cần cải thiện') xl = 'Chưa hoàn thành công việc'; if (xl && DGNV_XL.indexOf(xl) < 0) err('Xếp loại không hợp lệ.');
       var nx = String(req.nhanXet || '').trim().slice(0, 3000); if (!nx && !xl) err('Nhập nhận xét hoặc chọn xếp loại.');
       var a = T('DanhGiaThang'), r = a.filter(function (x) { return x.maNV === ma && x.ky === ky; })[0], now = env.now();
       if (!r) { r = { id: newId(), maNV: ma, ky: ky, nvPhanHoi: '', phLuc: '' }; a.push(r); }
@@ -10025,6 +10025,54 @@ var HRCORE = (function () {
     H['dgnv.phanhoi'] = function (req, s) {         // CBCNV phản hồi nhận xét đã công bố
       var r = T('DanhGiaThang').filter(function (x) { return x.id === req.id && x.maNV === s.maNV && x.congBo === 'Có'; })[0]; if (!r) err('Không tìm thấy nhận xét của bạn.');
       r.nvPhanHoi = String(req.noiDung || '').trim().slice(0, 1500); r.phLuc = env.now(); D('DanhGiaThang'); log(s, 'dgnv.phanhoi', r.ky); return dgnvPub(r);
+    };
+    /* ===== v4.06: HỒ SƠ NHÂN SỰ TỔNG HỢP ĐỂ IN – lịch sử lương, thu nhập theo tháng, quá trình công tác, khen thưởng – kỷ luật,
+       người phụ thuộc, số lần bị đánh giá chưa hoàn thành công việc. Quản lý (view_all) xem mọi người; CBCNV xem của mình
+       (thu nhập chỉ kỳ lương đã duyệt, đánh giá chỉ bản đã công bố). */
+    var HS_CHUA_HT = ['Chưa hoàn thành công việc', 'Cần cải thiện'];
+    function hsChuaHT(ma, ql) {
+      var ds = [];
+      T('DanhGiaThang').forEach(function (r) { if (r.maNV === ma && HS_CHUA_HT.indexOf(r.xepLoai) >= 0 && (ql || r.congBo === 'Có')) ds.push({ nguon: 'Bảng đánh giá', ky: r.ky, xepLoai: 'Chưa hoàn thành công việc', nhanXet: r.nhanXet || '', nguoi: r.nguoi || '' }); });
+      var dot = {}; T('DanhGiaTH').forEach(function (d) { dot[d.id] = d; });
+      T('DanhGiaCN').forEach(function (r) { if (r.maNV === ma && HS_CHUA_HT.indexOf(r.xepLoai) >= 0 && (ql || r.congBo === 'Có')) { var d = dot[r.dotId] || {}; ds.push({ nguon: 'Đánh giá tổng hợp', ky: (d.tu || '') + (d.den ? ' → ' + d.den : ''), xepLoai: r.xepLoai, nhanXet: r.ketLuan || '', nguoi: r.nguoiChot || '' }); } });
+      ds.sort(function (a, b) { return String(b.ky).localeCompare(String(a.ky)); }); return ds;
+    }
+    function hsLuongLS(n) {
+      var a = [];
+      hdDs(n).forEach(function (h) { a.push({ ngay: h.tuNgay, loai: 'Hợp đồng', noiDung: (h.loaiHD || 'Hợp đồng') + (h.denNgay ? ' (' + h.tuNgay + ' → ' + h.denNgay + ')' : ''), luong: num(h.luongHD), luongBH: hdCoBH(h) ? num(h.luongBH) : 0, so: h.soHD || '', ghiChu: hdCoBH(h) ? '' : 'Không trích BH' + (h.lyDo ? ' – ' + h.lyDo : '') }); });
+      T('LenLuong').forEach(function (r) { if (r.maNV === n.maNV && r.trangThai === 'Đã duyệt') a.push({ ngay: r.hieuLuc || r.ngayDuyet || '', loai: r.loai || 'Điều chỉnh lương', noiDung: (r.ngachMoi ? r.ngachMoi + (r.bacMoi ? ' bậc ' + r.bacMoi : '') : '') + (r.lyDo ? (r.ngachMoi ? ' – ' : '') + r.lyDo : ''), luongCu: num(r.luongCu), luong: num(r.luongDuyet) || num(r.luongMoi), luongBHCu: num(r.luongBHCu), luongBH: num(r.luongBHMoi), so: r.soQD || '', ghiChu: r.apDung === 'Có' ? '' : 'Chưa áp dụng vào hồ sơ' }); });
+      T('MucHuong').forEach(function (r) { if (r.maNV === n.maNV && r.trangThai === 'Đã duyệt') a.push({ ngay: r.hieuLuc || '', loai: 'Mức hưởng', noiDung: 'Mức hưởng ' + (r.cu !== '' && r.cu != null ? r.cu + ' → ' : '') + r.giaTri + (r.lyDo ? ' – ' + r.lyDo : ''), so: r.soQD || '' }); });
+      if (!hdDs(n).length && (num(n.luongChinh) || num(n.luongBH))) a.push({ ngay: n.ngayKyHD || n.ngayVao || '', loai: 'Theo hồ sơ hiện tại', noiDung: (n.loaiHD || '') + ' – chưa nhập lịch sử hợp đồng', luong: num(n.luongChinh), luongBH: num(n.luongBH), so: '', ghiChu: '' });
+      a.sort(function (x, y) { return String(x.ngay).localeCompare(String(y.ngay)); }); return a;
+    }
+    function hsTao(n, s, o) {
+      var ql = can(s, 'view_all'), ma = n.maNV, kyOK = {};
+      T('KyLuong').forEach(function (k) { if (ql || k.trangThai === 'Đã duyệt') kyOK[k.ky] = k.trangThai || ''; });
+      var tn = T('BangLuong').filter(function (b) { return b.maNV === ma && kyOK[b.ky] !== undefined; }).sort(function (x, y) { return String(y.ky).localeCompare(String(x.ky)); }).slice(0, num(o.soThang) || 12)
+        .map(function (b) { return { ky: b.ky, ngayCong: num(b.ngayCongHL), luongChinh: num(b.luongChinh), tongThuNhap: num(b.tongThuNhap), bh: num(b.bhxh) + num(b.bhyt) + num(b.bhtn), thue: num(b.thueTNCN), thucLinh: num(b.thucLinh), trangThai: kyOK[b.ky] }; });
+      var qt = T('QuaTrinh').filter(function (q) { return q.maNV === ma; }).sort(function (x, y) { return String(x.tuNgay).localeCompare(String(y.tuNgay)); })
+        .map(function (q) { return { tuNgay: q.tuNgay, denNgay: q.denNgay, loai: q.loai, chucVu: q.chucVu, phongBan: q.phongBan, donVi: q.donVi, soQD: q.soQD, noiDung: q.noiDung }; });
+      var kt = T('KhenThuong').filter(function (k) { return k.maNV === ma && (ql ? k.trangThai !== 'Từ chối' : k.trangThai === 'Đã duyệt'); }).sort(function (x, y) { return String(x.ngay).localeCompare(String(y.ngay)); })
+        .map(function (k) { return { ngay: k.ngay, loai: k.loai, hinhThuc: k.hinhThuc, soTien: num(k.soTien), noiDung: k.noiDung, soQD: k.soQD, trangThai: k.trangThai }; });
+      var h = hsThueNV(n), npt = (h.nptDs || []).map(function (p) { return { ten: p.ten, quanHe: p.quanHe || '', ngaySinh: p.ngaySinh || '', mst: p.mst || p.cccd || '', tu: p.tuThang || p.tu || '', den: p.denThang || p.den || '', hoSo: p.coHoSo === 'co' ? 'Đủ' : p.coHoSo === 'khong' ? 'Thiếu' : '' }; });
+      var nn = parseJSON(n.nguoiNha, []); if (!Array.isArray(nn)) nn = [];
+      var cht = hsChuaHT(ma, ql), ct = ctvTheoMa(congTyNV(n, getCfg()), getCfg()) || {};
+      return { ql: ql, nv: { maNV: ma, hoTen: n.hoTen, ngaySinh: n.ngaySinh, gioiTinh: n.gioiTinh, cccd: n.cccd, chucVu: n.chucVu, phongBan: n.phongBan, ngayVao: n.ngayVao, trangThai: n.trangThai, ngayNghi: n.ngayNghi, trinhDo: n.trinhDo, dienThoai: n.dienThoai, diaChi: n.diaChi || n.choO || '',
+          soBHXH: n.soBHXH, soBHYT: n.soBHYT, mst: n.mst, soNPT: num(n.soNPT), luongChinh: ql || s.maNV === ma ? num(n.luongChinh) : 0, luongBH: num(n.luongBH), loaiHD: n.loaiHD, congTy: ct.ten || '' },
+        luong: hsLuongLS(n), thuNhap: tn, quaTrinh: qt, khenThuong: kt.filter(function (k) { return !/kỷ luật|giảm thưởng/i.test(k.loai); }), kyLuat: kt.filter(function (k) { return /kỷ luật|giảm thưởng/i.test(k.loai); }),
+        npt: npt, nguoiNha: nn.map(function (x) { return { ten: x.ten || x.hoTen || '', quanHe: x.quanHe || '', sdt: x.sdt || x.dienThoai || '' }; }), chuaHT: cht, soChuaHT: cht.length, inLuc: env.now(), nguoiIn: s.hoTen || s.username };
+    }
+    H['nv.hoso'] = function (req, s) {
+      var ma = String(req.maNV || s.maNV || '').toUpperCase(); if (!can(s, 'view_all') && ma !== s.maNV) err('Bạn chỉ in được hồ sơ của chính mình.');
+      var n = findNV(ma); if (!n) err('Không tìm thấy CBCNV.'); log(s, 'nv.hoso', ma); return hsTao(n, s, req);
+    };
+    H['nv.hoso.ds'] = function (req, s) {            // tổng hợp đếm cho danh sách in hồ sơ
+      need(s, 'view_all');
+      var dem = function (t, f) { var o = {}; T(t).forEach(function (r) { if (f(r)) o[r.maNV] = (o[r.maNV] || 0) + 1; }); return o; };
+      var qt = dem('QuaTrinh', function () { return true; }), kh = dem('KhenThuong', function (k) { return k.trangThai === 'Đã duyệt' && !/kỷ luật|giảm thưởng/i.test(k.loai); }), kl = dem('KhenThuong', function (k) { return k.trangThai === 'Đã duyệt' && /kỷ luật|giảm thưởng/i.test(k.loai); });
+      var ll = dem('LenLuong', function (r) { return r.trangThai === 'Đã duyệt'; }), ch = {};
+      T('DanhGiaThang').concat(T('DanhGiaCN')).forEach(function (r) { if (HS_CHUA_HT.indexOf(r.xepLoai) >= 0) ch[r.maNV] = (ch[r.maNV] || 0) + 1; });
+      return T('NhanVien').map(function (n) { return { maNV: n.maNV, qt: qt[n.maNV] || 0, kt: kh[n.maNV] || 0, kl: kl[n.maNV] || 0, ll: (ll[n.maNV] || 0) + (hdDs(n).length || (num(n.luongChinh) || num(n.luongBH) ? 1 : 0)), npt: (hsThueNV(n).nptDs || []).length || num(n.soNPT), chuaHT: ch[n.maNV] || 0 }; });
     };
     H['dgt.ds'] = function (req, s) {
       dgtQuyen(s);
@@ -13355,7 +13403,7 @@ var HRCORE = (function () {
       return { them: them, loi: loi.slice(0, 50), soLoi: loi.length };
     };
 
-    var READ_ONLY = ['dgnv.bang', 'dgnv.thang', 'chat.khoanhloai', 'ky.ds', 'ky.tep', 'nl.xem', 'nl.ds', 'nl.ai', 'nl.xh.nv', 'nl.ky.ds', 'chat.khoai', 'chat.bcai', 'ctg.kiem', 'ctg.tai', 'ctg.ds', 'bl.kiemtra', 'bot.kiem', 'tl.ocrxem', 'chat.anh', 'chat.khods', 'kho.tonghop', 'chat.khoxem', 'login', 'load', 'dl.cu', 'tl.get', 'tl.thumuc', 'nv.cccdai', 'cv.ds', 'cv.get', 'cv.ai', 'cv.tn', 'dx.ds', 'dx.tepget',
+    var READ_ONLY = ['nv.hoso', 'nv.hoso.ds', 'dgnv.bang', 'dgnv.thang', 'chat.khoanhloai', 'ky.ds', 'ky.tep', 'nl.xem', 'nl.ds', 'nl.ai', 'nl.xh.nv', 'nl.ky.ds', 'chat.khoai', 'chat.bcai', 'ctg.kiem', 'ctg.tai', 'ctg.ds', 'bl.kiemtra', 'bot.kiem', 'tl.ocrxem', 'chat.anh', 'chat.khods', 'kho.tonghop', 'chat.khoxem', 'login', 'load', 'dl.cu', 'tl.get', 'tl.thumuc', 'nv.cccdai', 'cv.ds', 'cv.get', 'cv.ai', 'cv.tn', 'dx.ds', 'dx.tepget',
       'ping', 'log.list', 'cv.ocr', 'chat.init', 'chat.poll', 'chat.history', 'chat.file', 'chat.files',
       'ai.nhom', 'ai.thu', 'ai.models', 'ai.phantich', 'ai.taifile', 'gps.cuatoi', 'gps.ds', 'gps.anh', 'gps.tonghop', 'gps.ct.ds', 'ai.ds', 'ai.xem', 'ai.tep', 'ai.tepluu', 'ai.doctep', 'chat.nhatky', 'push.cuatoi', 'push.trangthai', 'cckt.ds', 'cckt.ai', 'vitri.ds', 'dgt.ds', 'dgt.xem', 'dgt.ai', 'dgt.cuatoi', 'bot.ds', 'bot.hoi', 'bot.nhatky'];   // phân tích AI chạy lâu: không giữ khóa ghi (chỉ ghi Drive, bộ nhớ đệm)
 
