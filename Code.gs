@@ -1039,7 +1039,7 @@ function pushSau_(ds) {
 var HRCORE = (function () {
   'use strict';
 
-  var VERSION = '4.09';
+  var VERSION = '4.11';
 
   /* Chức danh (vai trò) của tài khoản. Mỗi tài khoản (trừ Quản trị) gắn với 1 hồ sơ CBCNV và 1 bộ phận. */
   var ROLES = {
@@ -5892,12 +5892,27 @@ var HRCORE = (function () {
       var cs = String(req.truoc || kyCatCu()), dd = kyDuyetMap(), cu = function (x) { return x.ky < cs && dd[x.ky]; };
       return { truoc: cs, cc: T('ChamCong').filter(cu), bl: T('BangLuong').filter(cu) };
     };
+    /* v4.11: TẢI NHANH KHI KHÔNG CÓ GÌ MỚI – app gửi kèm "dấu dữ liệu" (rv) của lần tải trước. Mọi bảng đã đọc cho lần tải đó
+       chưa có thao tác ghi (phiên bản bảng không đổi), cùng ngày, cùng tài khoản, cùng phiên bản máy chủ, tin nhắn không mới
+       → trả { khongDoi: 1 } ngay, không đọc lại Google Sheets; app giữ nguyên dữ liệu đang có. Gửi full:1 để luôn tải đủ. */
+    function loadDau(s) { var cl = ''; try { cl = env.chat ? String(env.chat.last()) : ''; } catch (e) { cl = ''; } return [env.today(), s.username, s.role, VERSION, cl].join('|'); }
     H.load = function (req, s) {
-      if (can(s, 'view_all')) { applyDueRaises(); chamDutDenHan(); }
-      var u = T('Users').filter(function (x) { return x.username === s.username; })[0];
-      var d = loadAll(s); d.soCB = soCanhBao(s); d.svVer = VERSION;   // v3.50: app so phiên bản máy chủ, báo khi Code.gs chưa cập nhật
-      d.sinhNhat = sinhNhatDS();
-      return { user: publicUser(u), data: d };
+      var rvNow = env.dem && !env.khongDemKQ ? dkqRevs() : null, q = req.rv;
+      if (!req.full && rvNow && q && q.ep === rvNow['#ep'] && q.dau === loadDau(s) && q.r && Object.keys(q.r).length &&
+        Object.keys(q.r).every(function (t) { return (rvNow[t] || '') === q.r[t]; })) {
+        var u0 = T('Users').filter(function (x) { return x.username === s.username; })[0];
+        return { user: publicUser(u0), khongDoi: 1, rv: q };
+      }
+      var rv0 = env.dem && !env.khongDemKQ ? (rvNow || dkqMoi()) : null, doc0 = DKQ_DOC; DKQ_DOC = {};
+      try {
+        if (can(s, 'view_all')) { applyDueRaises(); chamDutDenHan(); }
+        var u = T('Users').filter(function (x) { return x.username === s.username; })[0];
+        var d = loadAll(s); d.soCB = soCanhBao(s); d.svVer = VERSION;   // v3.50: app so phiên bản máy chủ, báo khi Code.gs chưa cập nhật
+        d.sinhNhat = sinhNhatDS();
+        var out = { user: publicUser(u), data: d }, doc = DKQ_DOC;
+        if (rv0 && !Object.keys(DKQ_DOI).length) { doc.CauHinh = 1; doc.Users = 1; var r = {}; Object.keys(doc).forEach(function (t) { r[t] = rv0[t] || ''; }); out.rv = { ep: rv0['#ep'], dau: loadDau(s), r: r }; }
+        return out;
+      } finally { DKQ_DOC = doc0; }
     };
     /* v3.70: SINH NHẬT CBCNV trong tháng (và 7 ngày đầu tháng sau) cho bảng tin – chỉ NGÀY / THÁNG, không năm sinh, không tuổi.
        Cài đặt "anSinhNhat" tắt toàn bộ. Chỉ CBCNV đang làm việc. */
